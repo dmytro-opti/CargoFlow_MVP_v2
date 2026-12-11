@@ -8,6 +8,7 @@ import {
   city,
   clockTime,
   ctx,
+  dialog,
   duration,
   esc,
   fmt,
@@ -61,11 +62,11 @@ let plansController,
   syncing = false,
   syncAgain = false,
   stream,
+  fallbackTimer,
   mapSignature = '',
   revision = 0;
-const inScope = (o) =>
-  scope === 'europe' ||
-  (atlas.places[o.a]?.country === 'UA' && atlas.places[o.b]?.country === 'UA');
+const domestic = (o) => atlas.places[o.a]?.country === 'UA' && atlas.places[o.b]?.country === 'UA';
+const inScope = (o) => scope === 'europe' || domestic(o);
 const available = () =>
   state.orders.filter(
     (o) =>
@@ -191,8 +192,7 @@ function start(ids, b) {
     await refresh();
   });
 }
-function compatible(o) {
-  const v = trip()?.vehicle || vehicle();
+function compatible(o, v = trip()?.vehicle || vehicle()) {
   if (
     !v.driver ||
     (o.lift_load_kg || 0) > (v.tail_lift_kg || 0) ||
@@ -204,26 +204,86 @@ function compatible(o) {
   if (o.kind === 'passenger') return v.goods.includes('passengers') && v.seats >= o.passengers;
   return v.goods.includes(o.goods || 'general') && v.kg >= o.kg && v.m3 >= o.m3;
 }
+function assignBooking(order) {
+  const active = new Map(state.trips.map((t) => [t.vehicle_id, t]));
+  const choices = vehicles
+    .filter((v) => compatible(order, active.get(v.id)?.vehicle || v))
+    .sort((a, b) => Number(active.has(a.id)) - Number(active.has(b.id)));
+  const d = dialog(
+    tr('Призначити авто', 'Assign vehicle') + ' · ' + order.id,
+    `<p>${esc(city(order.a))} → ${esc(city(order.b))} · ${orderType(order)} · ${load(order)}</p>
+    <form class="flow"><label class="field">${tr('Сумісні автомобілі', 'Compatible vehicles')}
+    <select name="vehicle">${choices
+      .map((v) =>
+        option(
+          v.id,
+          vehicleName(v) +
+            ' · ' +
+            (ctx.drivers[v.driver]?.[lang] || v.driver) +
+            ' · ' +
+            (active.has(v.id) ? tr('У рейсі', 'On trip') : tr('Вільне авто', 'Idle')),
+        ),
+      )
+      .join('')}</select></label>
+    <button class="btn primary" ${choices.length ? '' : 'disabled'}>${tr('Підтвердити призначення', 'Confirm assignment')}</button>
+    <p class="form-error" role="alert"></p></form>`,
+  );
+  const form = d.querySelector('form');
+  if (!choices.length)
+    form.querySelector('.form-error').textContent = tr(
+      'Потрібне інше оснащення або місткість.',
+      'A different vehicle or equipment is required.',
+    );
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const button = form.querySelector('button');
+    button.disabled = true;
+    try {
+      const vid = form.elements.vehicle.value,
+        t = active.get(vid);
+      if (t) await api(`/api/trips/${t.id}/orders`, { order_id: order.id });
+      else await api('/api/trips', { vehicle_id: vid, order_ids: [order.id], scenario });
+      d.close();
+      notify(tr('Замовлення призначено.', 'Booking assigned.'));
+    } catch (error) {
+      form.querySelector('.form-error').textContent = error.message;
+    } finally {
+      button.disabled = false;
+      await refresh().catch((err) => notify(err.message, true));
+    }
+  };
+}
 function renderOrders() {
-  const query = $('order-search').value.toLocaleLowerCase(),
+  const query = $('order-search').value.trim().toLocaleLowerCase(),
     src = $('source-filter').value,
-    status = $('order-status').value;
+    status = $('order-status').value,
+    region = $('order-region').value;
   const rows = state.orders.filter(
     (o) =>
-      inScope(o) &&
+      (region === 'all' ||
+        (region === 'ukraine'
+          ? domestic(o)
+          : atlas.places[o.a].country !== atlas.places[o.b].country)) &&
       (src === 'all' || src === o.source) &&
       (status === 'all' || status === o.status) &&
       `${o.id} ${city(o.a)} ${city(o.b)} ${o.a} ${o.b}`.toLocaleLowerCase().includes(query),
   );
+  const openBooking = (o) => o.source === 'client' && o.status !== 'completed';
+  rows.sort((a, b) => Number(openBooking(b)) - Number(openBooking(a)));
   $('order-rows').innerHTML =
     rows
       .slice(0, take)
       .map(
         (o) =>
-          `<tr><td><strong>${esc(o.id)}</strong><small>${sources[o.source] || esc(o.source)}${o.offered_vehicle ? ' · ' + esc(o.offered_vehicle) : ''}</small></td><td>${esc(city(o.a))} → ${esc(city(o.b))}<small>${tr('Доставити до', 'Due by')} ${duration(o.due)}</small></td><td>${orderType(o)}<small>${load(o)}</small></td><td>${money(o.revenue)}<small>${fmt(o.amount, 2)} ${esc(o.currency)}</small></td><td><span class="status ${o.status}">${statuses[o.status]}</span></td><td>${o.status === 'available' ? `<button class="icon-btn" data-assign="${esc(o.id)}" ${compatible(o) ? '' : 'disabled title="' + tr('Потрібні інше авто, оснащення або місткість', 'Requires a different vehicle, fitting or capacity') + '"'} aria-label="${tr('Призначити', 'Assign')} ${esc(o.id)}">${icon(trip() ? 'plus' : 'arrow', 14)}</button>` : ''}</td></tr>`,
+          `<tr><td><strong>${esc(o.id)}</strong><small>${sources[o.source] || esc(o.source)}${o.offered_vehicle ? ' · ' + esc(o.offered_vehicle) : ''}</small></td><td>${esc(city(o.a))} → ${esc(city(o.b))}<small>${tr('Доставити до', 'Due by')} ${duration(o.due)}</small></td><td>${orderType(o)}<small>${load(o)}</small></td><td>${money(o.revenue)}<small>${fmt(o.amount, 2)} ${esc(o.currency)}</small></td><td><span class="status ${o.status}">${statuses[o.status]}</span></td><td>${o.status === 'available' && o.source === 'client' ? `<button class="btn light sm" data-booking-assign="${esc(o.id)}">${tr('Призначити авто', 'Assign vehicle')}</button>` : o.status === 'available' ? `<button class="icon-btn" data-assign="${esc(o.id)}" ${compatible(o) ? '' : 'disabled title="' + tr('Потрібні інше авто, оснащення або місткість', 'Requires a different vehicle, fitting or capacity') + '"'} aria-label="${tr('Призначити', 'Assign')} ${esc(o.id)}">${icon(trip() ? 'plus' : 'arrow', 14)}</button>` : ''}</td></tr>`,
       )
       .join('') ||
     `<tr><td colspan="6" class="empty">${tr('За цими фільтрами замовлень немає.', 'No matching orders.')}</td></tr>`;
+  $('order-rows')
+    .querySelectorAll('[data-booking-assign]')
+    .forEach((b) => {
+      b.onclick = () => assignBooking(rows.find((o) => o.id === b.dataset.bookingAssign));
+    });
   $('order-rows')
     .querySelectorAll('[data-assign]')
     .forEach(
@@ -372,6 +432,7 @@ async function refresh() {
   }
 }
 function connect() {
+  let lastTelemetry = Date.now();
   stream = new EventSource(workspacePath('/api/events'));
   stream.onopen = () => {
     $('connected').textContent = tr('З’єднано', 'Connected');
@@ -380,12 +441,16 @@ function connect() {
     $('connected').textContent = tr('Відновлюємо зв’язок…', 'Reconnecting…');
   };
   stream.addEventListener('telemetry', (ev) => {
+    lastTelemetry = Date.now();
     const d = JSON.parse(ev.data);
     Object.assign(state, { ledger: d.ledger, positions: d.positions, settings: d.settings });
     if (d.order_revision !== revision) {
       refresh().catch((e) => notify(e.message, true));
     } else partial();
   });
+  fallbackTimer = setInterval(() => {
+    if (Date.now() - lastTelemetry >= 5000) refresh().catch((e) => notify(e.message, true));
+  }, 5000);
 }
 async function init() {
   await boot('operator', [
@@ -421,13 +486,13 @@ async function init() {
       .map(([k, l]) => option(k, l))
       .join(
         '',
-      )}</select></div><div class="cf-map" id="map"></div><div class="map-foot"><span><i class="legend"></i>${tr('Обраний рейс', 'Selected route')}</span><span><i class="legend empty-road"></i>${tr('Порожній перегін', 'Empty travel')}</span><span><i class="legend traffic"></i>${tr('Модельована затримка', 'Simulated delay')}</span><span>${tr('Натисніть на дорогу для деталізації', 'Select a road for details')}</span></div></article><aside class="panel"><div class="panel-head"><h3>${tr('Планування рейсу', 'Trip planning')}</h3><button class="icon-btn" id="scenario-open" aria-label="${tr('Умови планування', 'Planning settings')}">${icon('settings', 16)}</button></div><div class="padded flow"><label class="field">${tr('Автомобіль', 'Vehicle')}<select id="vehicle">${vehicles.map((v) => option(v.id, `${vehicleName(v)} · ${city(v.base)}`, v.id === selected)).join('')}</select></label><div class="between"><span class="sub" id="vehicle-meta"></span><button class="text-btn" id="equipment">${tr('Оснащення', 'Equipment')}</button></div><div id="recommendations" class="flow"></div><div class="between"><span id="plan-status" class="sub"></span><button class="text-btn" id="recalc">${icon('refresh', 12)} ${tr('Оновити', 'Refresh')}</button></div></div></aside></div></section><section id="fleet"><div class="section-head"><h2>${tr('Автопарк', 'Fleet')} <span class="chip" id="fleet-count">${vehicles.length}</span></h2><div class="actions"><button id="register-fleet" class="btn light sm">${icon('plus', 14)} ${tr('Реєстрація', 'Registration')}</button><label class="check"><input type="checkbox" id="agents-toggle">${tr('Автодиспетчер', 'Driver agents')}</label></div></div><div id="fleet-cards" class="driver-grid"></div><button class="text-btn" id="more-fleet"></button></section><section id="orders"><div class="section-head"><h2>${tr('Біржа замовлень', 'Order exchange')}</h2><button class="btn primary sm" id="add-order">${icon('plus', 13)} ${tr('Додати', 'Add order')}</button></div><div class="layout"><article class="panel"><div class="filters"><input class="control" type="search" id="order-search" aria-label="${tr('Пошук замовлень', 'Search orders')}" placeholder="${tr('Місто або номер замовлення', 'City or order ID')}"><select class="control" id="source-filter" aria-label="${tr('Джерело', 'Source')}">${option('all', tr('Усі джерела', 'All sources'))}${data.sources.map((s) => option(s.id, sources[s.id])).join('')}</select><select id="order-status" class="control" aria-label="${tr('Статус', 'Status')}">${Object.entries(
+      )}</select></div><div class="cf-map" id="map"></div><div class="map-foot"><span><i class="legend"></i>${tr('Обраний рейс', 'Selected route')}</span><span><i class="legend empty-road"></i>${tr('Порожній перегін', 'Empty travel')}</span><span><i class="legend traffic"></i>${tr('Модельована затримка', 'Simulated delay')}</span><span>${tr('Натисніть на дорогу для деталізації', 'Select a road for details')}</span></div></article><aside class="panel"><div class="panel-head"><h3>${tr('Планування рейсу', 'Trip planning')}</h3><button class="icon-btn" id="scenario-open" aria-label="${tr('Умови планування', 'Planning settings')}">${icon('settings', 16)}</button></div><div class="padded flow"><label class="field">${tr('Автомобіль', 'Vehicle')}<select id="vehicle">${vehicles.map((v) => option(v.id, `${vehicleName(v)} · ${city(v.base)}`, v.id === selected)).join('')}</select></label><div class="between"><span class="sub" id="vehicle-meta"></span><button class="text-btn" id="equipment">${tr('Оснащення', 'Equipment')}</button></div><div id="recommendations" class="flow"></div><div class="between"><span id="plan-status" class="sub"></span><button class="text-btn" id="recalc">${icon('refresh', 12)} ${tr('Оновити', 'Refresh')}</button></div></div></aside></div></section><section id="fleet"><div class="section-head"><h2>${tr('Автопарк', 'Fleet')} <span class="chip" id="fleet-count">${vehicles.length}</span></h2><div class="actions"><button id="register-fleet" class="btn light sm">${icon('plus', 14)} ${tr('Реєстрація', 'Registration')}</button><label class="check"><input type="checkbox" id="agents-toggle">${tr('Автодиспетчер', 'Driver agents')}</label></div></div><div id="fleet-cards" class="driver-grid"></div><button class="text-btn" id="more-fleet"></button></section><section id="orders"><div class="section-head"><h2>${tr('Біржа замовлень', 'Order exchange')}</h2><button class="btn primary sm" id="add-order">${icon('plus', 13)} ${tr('Додати', 'Add order')}</button></div><div class="layout"><article class="panel"><div class="filters"><input class="control" type="search" id="order-search" aria-label="${tr('Пошук замовлень', 'Search orders')}" placeholder="${tr('Місто або номер замовлення', 'City or order ID')}"><select class="control" id="source-filter" aria-label="${tr('Джерело', 'Source')}">${option('all', tr('Усі джерела', 'All sources'))}${data.sources.map((s) => option(s.id, sources[s.id])).join('')}</select><select id="order-region" class="control" aria-label="${tr('Напрямок', 'Route region')}">${option('all', tr('Усі напрямки', 'All routes'))}${option('ukraine', tr('По Україні', 'Within Ukraine'))}${option('international', tr('Міжнародні', 'International'))}</select><select id="order-status" class="control" aria-label="${tr('Статус', 'Status')}">${option('all', tr('Усі стани', 'All statuses'))}${Object.entries(
       statuses,
     )
       .map(([k, n]) => option(k, n))
       .join(
         '',
-      )}${option('all', tr('Усі стани', 'All statuses'))}</select></div><div class="tablewrap"><table><thead><tr>${[tr('Номер', 'Order'), tr('Маршрут', 'Route'), tr('Вантаж', 'Load'), tr('Дохід', 'Revenue'), tr('Статус', 'Status'), ''].map((t) => `<th>${t}</th>`).join('')}</tr></thead><tbody id="order-rows"></tbody></table></div><div class="panel-head"><span class="sub" id="order-count"></span><button class="text-btn" id="more-orders">${tr('Показати ще', 'Show more')}</button></div></article><aside class="stack"><section class="panel padded"><div class="between"><h3>${tr('Джерела замовлень', 'Order sources')}</h3><label class="check"><input id="feed" type="checkbox">${tr('Потік', 'Live feed')}</label></div><div id="sources"></div><small id="batch" class="sub"></small></section><section class="panel padded"><div class="between"><h3>${tr('Надходження', 'Payments')}</h3><button class="text-btn" id="rates">${tr('Курси НБУ', 'FX rates')}</button></div><ul id="payments" class="rowlist"></ul></section></aside></div></section>`;
+      )}</select></div><div class="tablewrap"><table><thead><tr>${[tr('Номер', 'Order'), tr('Маршрут', 'Route'), tr('Вантаж', 'Load'), tr('Дохід', 'Revenue'), tr('Статус', 'Status'), ''].map((t) => `<th>${t}</th>`).join('')}</tr></thead><tbody id="order-rows"></tbody></table></div><div class="panel-head"><span class="sub" id="order-count"></span><button class="text-btn" id="more-orders">${tr('Показати ще', 'Show more')}</button></div></article><aside class="stack"><section class="panel padded"><div class="between"><h3>${tr('Джерела замовлень', 'Order sources')}</h3><label class="check"><input id="feed" type="checkbox">${tr('Потік', 'Live feed')}</label></div><div id="sources"></div><small id="batch" class="sub"></small></section><section class="panel padded"><div class="between"><h3>${tr('Надходження', 'Payments')}</h3><button class="text-btn" id="rates">${tr('Курси НБУ', 'FX rates')}</button></div><ul id="payments" class="rowlist"></ul></section></aside></div></section>`;
   map = new DispatchMap('map', {
     network,
     onRoad: roadDialog,
@@ -488,10 +553,13 @@ async function init() {
     });
   $('hero-add').onclick = $('add-order').onclick = () => newOrder(refresh);
   $('order-search').oninput = renderOrders;
-  $('order-status').onchange = $('source-filter').onchange = () => {
-    take = 8;
-    renderOrders();
-  };
+  $('order-status').onchange =
+    $('source-filter').onchange =
+    $('order-region').onchange =
+      () => {
+        take = 8;
+        renderOrders();
+      };
   $('more-orders').onclick = () => {
     take += 12;
     renderOrders();
@@ -507,6 +575,15 @@ async function init() {
   await replan();
   connect();
   $('app').removeAttribute('aria-busy');
-  window.addEventListener('pagehide', () => stream?.close());
+  window.addEventListener('pagehide', () => {
+    stream.close();
+    clearInterval(fallbackTimer);
+  });
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) {
+      connect();
+      refresh().catch((err) => notify(err.message, true));
+    }
+  });
 }
 init().catch(showFatal);

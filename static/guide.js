@@ -11,8 +11,8 @@ export function showGuide(role, tr, dialog) {
       [
         tr('Призначте рейс', 'Dispatch a trip'),
         tr(
-          'Оберіть авто біля карти. Порівняйте варіанти за прибутком і пробігом. Натисніть «Відправити» або призначте один сумісний вантаж з біржі. Кнопка додавання замовлення також приймає вільний текст.',
-          'Select a vehicle by the map. Compare profit and distance, then dispatch a route or assign a compatible order from the exchange. Create an order also accepts free text.',
+          'На біржі знайдіть замовлення за номером CF- і натисніть «Призначити авто». Оберіть сумісне авто та підтвердьте. Фільтр «Міжнародні» показує транскордонні замовлення. Біля карти можна порівняти прибуток і пробіг рекомендованих рейсів.',
+          'In the order exchange, find the CF- reference and select Assign vehicle. Choose a compatible vehicle and confirm. Use International to find cross-border orders. By the map, compare profit and distance for recommended trips.',
         ),
       ],
       [
@@ -34,8 +34,8 @@ export function showGuide(role, tr, dialog) {
       [
         tr('Прийміть рейс', 'Accept a trip'),
         tr(
-          'У пропозиціях перегляньте пункти, очікуваний прибуток та тривалість. Натисніть «На карті», а потім «Прийняти рейс».',
-          'Review the stops, expected profit and duration in Offers. Choose View on map, then Accept trip.',
+          'У блоці «Замовлення клієнтів» знайдіть номер CF-. Перевірте маршрут і прибуток, потім натисніть «Прийняти замовлення» або «Додати до рейсу». Якщо вантаж не підходить, на картці вказано причину. Рекомендовані рейси наведені нижче.',
+          'In Client bookings, find the CF- reference. Review the route and expected profit, then select Accept booking or Add to trip. The card explains when your vehicle or current trip cannot take it. Recommended trips appear below.',
         ),
       ],
       [

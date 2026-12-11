@@ -47,7 +47,7 @@ class DispatchTests(unittest.TestCase):
         self.assertIn("amount", missing["missing"])
         self.assertIn("kg", missing["missing"])
 
-    def test_agents_reserve_disjoint_domestic_jobs(self):
+    def test_agents_reserve_distinct_domestic_and_international_jobs(self):
         self.store.agents_enabled = True
         self.store.dispatch()
         trips = self.store.trip_plans()
@@ -55,7 +55,9 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(len({t["vehicle_id"] for t in trips}), len(trips))
         claimed = [o["id"] for t in trips for o in t["orders"]]
         self.assertEqual(len(claimed), len(set(claimed)))
-        self.assertTrue(all(CITIES[o["a"]]["country"] == CITIES[o["b"]]["country"] == "UA" for t in trips for o in t["orders"]))
+        countries = [(CITIES[o["a"]]["country"], CITIES[o["b"]]["country"]) for t in trips for o in t["orders"]]
+        self.assertIn(("UA", "UA"), countries)
+        self.assertTrue(any(origin == "UA" and destination != "UA" for origin, destination in countries))
 
     def test_concurrent_claim_is_atomic(self):
         def claim(vehicle):

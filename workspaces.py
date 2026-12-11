@@ -44,6 +44,17 @@ EXAMPLES = [
         kg=120,
         m3=1.2,
     ),
+    dict(
+        id="krakow",
+        a="Lviv",
+        b="Krakow",
+        kind="cargo",
+        goods="electronics",
+        passengers=0,
+        kg=320,
+        m3=2,
+        currency="PLN",
+    ),
 ]
 
 
@@ -125,13 +136,18 @@ def prepare_demo(store):
                     for dest, km, *_ in G[base]
                     if ATLAS["places"][dest]["country"] == "UA"
                 ]
-                neighbor = min(
-                    domestic,
-                    key=lambda edge: (
-                        tuple(sorted((base, edge[0]))) in used_corridors,
-                        abs(edge[1] - 120),
-                    ),
-                )[0]
+                # The Lviv truck demonstrates a paid outbound and return leg on the Polish corridor.
+                neighbor = (
+                    "Krakow"
+                    if vid == "TRUCK"
+                    else min(
+                        domestic,
+                        key=lambda edge: (
+                            tuple(sorted((base, edge[0]))) in used_corridors,
+                            abs(edge[1] - 120),
+                        ),
+                    )[0]
+                )
                 used_corridors.add(tuple(sorted((base, neighbor))))
                 for n, (a, b) in enumerate([(base, neighbor), (neighbor, base)], 1):
                     i = f"TR-{vid}-{n}"
@@ -147,6 +163,7 @@ def prepare_demo(store):
                     )
                     kg = 0 if passengers else round(vehicle["kg"] * 0.45)
                     vol = 0 if passengers else round(vehicle["m3"] * 0.4, 2)
+                    amount, currency = (3200, "PLN") if vid == "TRUCK" else (16500, "UAH")
                     o = dict(
                         id=i,
                         a=a,
@@ -156,9 +173,9 @@ def prepare_demo(store):
                         kind="passenger" if passengers else "cargo",
                         kg=kg,
                         m3=vol,
-                        amount=16500,
-                        currency="UAH",
-                        revenue=to_eur(16500, "UAH"),
+                        amount=amount,
+                        currency=currency,
+                        revenue=to_eur(amount, currency),
                         early=0,
                         late=140,
                         due=190,
@@ -215,7 +232,13 @@ def idle_offers(store, vehicle, available):
         tuple(r["orders"]): r for r in singles[:3] + ranked[:2] + client_singles + local_offers
     }
     choices = sorted(choices.values(), key=lambda r: -r["profit"])
-    return [route_offer(r, by_id) for r in choices if r["profit"] > 0]
+    recommendations = [route_offer(r, by_id) for r in choices if r["profit"] > 0]
+    booking_actions = {
+        r["orders"][0]: dict(action="start", profit=r["profit"])
+        for r in singles
+        if by_id[r["orders"][0]]["source"] == "client"
+    }
+    return recommendations, booking_actions
 
 
 def committed_legs(route, elapsed):
@@ -292,7 +315,43 @@ def insertion_options(store, trip, candidates, only_slot=None):
     return sorted(result, key=lambda x: (-x["profit"], x["km"], x["order"]["id"]))
 
 
-def driver_state(store, driver, with_offers=True):
+def driver_bookings(store, state, trips, actions, search, page):
+    """Page through confirmed client orders independently of the profit-ranked offers."""
+    size = 6
+    if not 0 <= page <= 2**31 - 1:
+        raise ValueError("Invalid bookings page")
+    rows = store.db.execute(
+        """SELECT o.payload, o.status, p.driver_id
+           FROM client_orders c JOIN orders o ON o.id=c.order_id
+           LEFT JOIN payments p ON p.order_id=c.order_id
+           WHERE instr(c.order_id, upper(?)) > 0
+           ORDER BY CASE o.status WHEN 'available' THEN 0 WHEN 'reserved' THEN 1 ELSE 2 END,
+                    c.rowid DESC LIMIT ? OFFSET ?""",
+        (search.strip(), size + 1, page * size),
+    ).fetchall()
+    assigned = {o["id"]: t.get("driver") for t in trips for o in t["orders"]}
+    vehicle = (state["trip"] or {}).get("vehicle") or state["vehicle"]
+    items = []
+    for row in rows[:size]:
+        order = json.loads(row["payload"])
+        oid = order["id"]
+        item = dict(order=order, status=row["status"], driver=row["driver_id"] or assigned.get(oid))
+        if row["status"] == "available":
+            if oid in actions:
+                item.update(actions[oid])
+            elif not store.source_enabled["client"]:
+                item["reason"] = "paused"
+            elif not vehicle:
+                item["reason"] = "no_vehicle"
+            elif not fits(vehicle, order):
+                item["reason"] = "equipment"
+            else:
+                item["reason"] = "current_trip" if state["trip"] else "route"
+        items.append(item)
+    return dict(items=items, page=page, has_more=len(rows) > size)
+
+
+def driver_state(store, driver, with_offers=True, booking_search="", booking_page=0):
     with store.lock:
         v = driver_vehicle(store, driver, required=False)
         trips = store.trip_plans()
@@ -312,20 +371,32 @@ def driver_state(store, driver, with_offers=True):
                 for x in store.vehicles()
             ],
         )
-        if not v:
-            data["offers"] = []
-        elif with_offers:
+        if with_offers:
+            actions = {}
             available = [
                 o for o in store.orders("available") if store.source_enabled.get(o["source"], True)
             ]
-            if trip:
+            if not v:
+                data["offers"] = []
+            elif trip:
+                options = insertion_options(store, trip, available)
                 data["offers"] = [
                     {k: v for k, v in option.items() if k != "plan"}
                     | {"preview_legs": legs(option["plan"])}
-                    for option in insertion_options(store, trip, available)[:4]
+                    for option in options[:4]
                 ]
+                actions = {
+                    opt["order"]["id"]: dict(action="add", slot=opt["slot"], profit=opt["profit"])
+                    for opt in options
+                    if opt["order"]["source"] == "client"
+                }
             else:
-                data["offers"] = idle_offers(store, v, available)
+                data["offers"], actions = idle_offers(store, v, available)
+            data["bookings"] = driver_bookings(
+                store, data, trips, actions, booking_search, booking_page
+            )
+        elif not v:
+            data["offers"] = []
         return data
 
 

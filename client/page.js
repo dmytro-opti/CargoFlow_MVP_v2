@@ -32,12 +32,14 @@ let map,
   selected = null,
   requestId,
   quoteVersion = 0,
+  trackingVersion = 0,
   pollTimer,
   shown = '';
 const titles = {
   station: tr('Трансфер із вокзалу', 'Station transfer'),
   glass: tr('Скло до Літина', 'Glass to Lityn'),
   boards: tr('Електроніка в Якушинці', 'Electronics to Yakushyntsi'),
+  krakow: tr('Львів → Краків', 'Lviv → Kraków'),
 };
 function payload() {
   const f = $('booking-form').elements,
@@ -94,6 +96,7 @@ function useExample(id) {
   f.passengers.value = e.passengers || 2;
   f.kg.value = e.kg || 100;
   f.m3.value = e.m3 || 1;
+  if (e.currency) f.currency.value = e.currency;
   setType();
   invalidate();
 }
@@ -165,7 +168,7 @@ async function book() {
     $('quote').hidden = true;
     requestId = crypto.randomUUID();
     await refresh();
-    notify(tr('Замовлення передано диспетчеру.', 'Booking sent to dispatch.'));
+    notify(tr('Замовлення передано диспетчеру', 'Booking sent to dispatch') + ' · ' + r.id);
     $('tracking').scrollIntoView({ behavior: 'smooth', block: 'center' });
   } catch (e) {
     $('client-error').textContent = e.message;
@@ -198,7 +201,9 @@ function renderTracking() {
     : `<p class="sub">${tr('Виберіть замовлення, щоб побачити його стан на карті.', 'Select a booking to track its progress on the map.')}</p>`;
 }
 async function refresh() {
+  const ticket = ++trackingVersion;
   const r = await api('/api/client');
+  if (ticket !== trackingVersion) return;
   bookings = r.bookings;
   if (!bookings.find((x) => x.order.id === selected) && selected) selected = null;
   renderTracking();
@@ -211,6 +216,7 @@ async function poll() {
   } catch (e) {
     $('sync').textContent = tr('Відновлюємо зв’язок…', 'Reconnecting…');
   }
+  clearTimeout(pollTimer);
   pollTimer = setTimeout(poll, 2300);
 }
 async function init() {
@@ -278,5 +284,8 @@ async function init() {
   $('app').removeAttribute('aria-busy');
   pollTimer = setTimeout(poll, 1800);
   window.addEventListener('pagehide', () => clearTimeout(pollTimer));
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) poll();
+  });
 }
 init().catch(showFatal);

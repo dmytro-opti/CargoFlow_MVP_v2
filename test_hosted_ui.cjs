@@ -63,6 +63,7 @@ async function test() {
   ]);
   const errors = [];
   const pages = { driver, operator: op, client };
+  if (engine === 'chromium') await op.route('**/operator/api/events', (route) => route.abort());
   for (const [role, p] of Object.entries(pages)) {
     p.on('pageerror', (e) => errors.push(role + ' ' + e.message));
     await p.goto(base + '/' + role + '/?lang=en', { waitUntil: 'domcontentloaded' });
@@ -81,7 +82,7 @@ async function test() {
     await p.getByRole('button', { name: 'Close', exact: true }).tap();
   }
   const settings = await op.request.post(base + '/operator/api/settings', {
-    data: { feed: false, agents: false },
+    data: { feed: true, agents: false },
   });
   assert.ok(settings.ok());
   await driver.locator('#driver-register').tap();
@@ -125,13 +126,43 @@ async function test() {
   const booked = client.locator('[data-booking]').first();
   await booked.waitFor();
   const orderId = await booked.getAttribute('data-booking');
-  const offer = driver.locator('.route-card').filter({ hasText: orderId }).first();
-  await offer.locator('[data-take]').waitFor({ timeout: 15000 });
-  await offer.locator('[data-take]').tap();
+  const exchangeRow = (id) => op.locator('#order-rows tr').filter({ hasText: id });
+  await exchangeRow(orderId).getByText('Awaiting driver').waitFor({ timeout: 20000 });
+  const claim = driver.locator(`[data-client-id="${orderId}"] [data-claim]`);
+  await claim.waitFor({ timeout: 15000 });
+  await claim.tap();
   await client
     .locator('#track-info')
     .getByText(/Марія Тестова/)
     .waitFor();
+  await exchangeRow(orderId).getByText('In transit').waitFor({ timeout: 20000 });
+
+  await client.tap('[data-example="krakow"]');
+  await client.tap('#preview');
+  await client.tap('#book');
+  await client.waitForFunction(
+    (previous) => document.querySelector('[data-booking]')?.dataset.booking !== previous,
+    orderId,
+  );
+  const exportId = await client.locator('[data-booking]').first().getAttribute('data-booking');
+  await exchangeRow(exportId).waitFor({ timeout: 20000 });
+  await op.selectOption('#order-region', 'international');
+  await op.selectOption('#source-filter', 'client');
+  await op.locator('#order-search').fill(exportId.toLowerCase());
+  await exchangeRow(exportId).getByRole('button', { name: 'Assign vehicle' }).tap();
+  await op.locator('#dialog select[name=vehicle]').selectOption('SHUTTLE');
+  await op.getByRole('button', { name: 'Confirm assignment' }).tap();
+  await op.locator('#dialog').waitFor({ state: 'hidden' });
+  await client
+    .locator('#track-info')
+    .getByText(/Nataliia/)
+    .waitFor();
+  await driver.selectOption('#driver-select', 'nataliia');
+  await driver.locator('#current').getByText(exportId, { exact: false }).waitFor();
+  await driver.locator('#booking-search').fill(exportId.toLowerCase());
+  const exportCard = driver.locator(`[data-client-id="${exportId}"]`);
+  await exportCard.getByText('In transit').waitFor();
+  assert.equal(await exportCard.locator('[data-claim]').count(), 0);
   for (const [role, p] of Object.entries(pages)) {
     for (const [width, height] of [
       [320, 680],
@@ -196,7 +227,7 @@ async function test() {
   }
   assert.deepEqual(errors, []);
   console.log(
-    'Passed Render health, mount paths and staff access; touch registration, tail-lift booking, driver acceptance and shared tracking; all role guides and 15 width/orientation checks.',
+    'Passed hosted routing and staff access, live client bookings, driver acceptance, operator assignment to Kraków, shared tracking, role guides and 15 mobile layout checks.',
   );
 }
 test()

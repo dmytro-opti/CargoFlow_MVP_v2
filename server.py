@@ -191,6 +191,8 @@ class Handler(SimpleHTTPRequestHandler):
                         store,
                         query.get("driver", ["nataliia"])[0],
                         query.get("offers", ["1"])[0] != "0",
+                        query.get("booking", [""])[0],
+                        int(query.get("booking_page", ["0"])[0]),
                     )
                 )
             if endpoint == "/api/client" and self.workspace == "client":

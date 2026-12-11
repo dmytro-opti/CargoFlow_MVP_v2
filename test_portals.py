@@ -13,6 +13,7 @@ from geography import ATLAS, ROADS, location
 from intake import extract
 from store import Store
 from workspaces import (
+    EXAMPLES,
     accept_stop,
     book,
     client_state,
@@ -172,6 +173,83 @@ class PortalTests(unittest.TestCase):
             self.assertTrue(fits(vehicle, o))
             self.assertTrue(vehicle["automatic"])
             self.assertEqual(o["source"], "partners")
+
+    def test_booking_list_survives_ranking_pagination_claim_and_delivery(self):
+        refs = [self.book_transfer(f"client-{i}")[0] for i in range(8)]
+        first = driver_state(self.store, "nataliia")
+        second = driver_state(self.store, "nataliia", booking_page=1)
+        self.assertTrue(first["bookings"]["has_more"])
+        listed = first["bookings"]["items"] + second["bookings"]["items"]
+        self.assertEqual([x["order"]["id"] for x in listed], refs[::-1])
+        self.assertTrue(all(x["action"] == "start" for x in listed))
+
+        export = next(x for x in EXAMPLES if x["id"] == "krakow")
+        q = quote(self.store, export)
+        ref = book(
+            self.store,
+            "sender",
+            export | dict(accepted_amount=q["order"]["amount"], request_id="export-0001"),
+        )["id"]
+
+        def find(driver):
+            return driver_state(self.store, driver, booking_search=ref.lower())["bookings"][
+                "items"
+            ][0]
+
+        self.assertTrue(any(o["id"] == ref for o in self.store.state()["orders"]))
+        self.assertEqual(find("nataliia")["action"], "start")
+        self.assertLess(find("nataliia")["profit"], 0)
+        self.assertEqual(find("andrii")["order"]["currency"], "PLN")
+        self.assertEqual(find("roman")["reason"], "equipment")
+        self.assertNotIn("action", find("roman"))
+        trip = self.store.start_trip("SHUTTLE", [ref])
+        claimed = find("andrii")
+        self.assertEqual((claimed["status"], claimed["driver"]), ("reserved", "nataliia"))
+        self.assertNotIn("action", claimed)
+        with self.assertRaisesRegex(ValueError, "already claimed"):
+            self.store.start_trip("TRUCK", [ref])
+        self.assertEqual(client_state(self.store, "sender")["bookings"][0]["status"], "reserved")
+        with patch(
+            "time.time", return_value=trip["started"] + (trip["route"]["hours"] + 1) / trip["speed"]
+        ):
+            self.store.settle()
+        delivered = find("nataliia")
+        self.assertEqual((delivered["status"], delivered["driver"]), ("completed", "nataliia"))
+
+    def test_busy_driver_can_add_a_client_stop_beyond_the_shortlist(self):
+        trip = self.store.start_trip("SHUTTLE", [self.book_transfer()[0]])
+        reverse = TRANSFER | dict(a="Stryzhavka", b="VinnytsiaStation")
+        fare = quote(self.store, reverse)["order"]["amount"]
+        refs = {
+            book(
+                self.store, str(i), reverse | dict(accepted_amount=fare, request_id="return-0001")
+            )["id"]
+            for i in range(7)
+        }
+        movement = next(e for e in trip["route"]["events"] if e.get("order_id"))
+        now = trip["started"] + (movement["start"] + movement["end"]) / 2 / trip["speed"]
+        with patch("time.time", return_value=now):
+            state = driver_state(self.store, "nataliia")
+            ref = next(iter(refs - {r["order"]["id"] for r in state["offers"]}))
+            item = driver_state(self.store, "nataliia", booking_search=ref)["bookings"]["items"][0]
+            self.assertEqual(item["action"], "add")
+            accept_stop(self.store, "nataliia", trip["id"], ref, item["slot"])
+            self.assertIn(ref, [o["id"] for o in self.store._trip(trip["id"])["orders"]])
+
+    def test_default_tracks_and_feed_include_europe_with_ukraine_first(self):
+        self.store.dispatch()
+        truck = next(t for t in self.store.trip_plans() if t["vehicle_id"] == "TRUCK")
+        self.assertEqual(
+            [(o["a"], o["b"]) for o in truck["orders"]], [("Lviv", "Krakow"), ("Krakow", "Lviv")]
+        )
+        for i in range(7):
+            if i == 3:
+                self.store.configure({"agents": False, "sources": {"partners": False}})
+            batch = self.store.generate()
+            self.assertTrue(all(ATLAS["places"][o["a"]]["country"] == "UA" for o in batch))
+            self.assertEqual(
+                sum(ATLAS["places"][o["b"]]["country"] != "UA" for o in batch), int(i % 3 == 0)
+            )
 
     def test_real_route_example_traffic_and_financial_identity(self):
         example = worked_example(self.store)

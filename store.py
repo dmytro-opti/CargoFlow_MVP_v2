@@ -14,6 +14,14 @@ from fleet import DRIVERS, FITTINGS, FLEET, apply_report, fits
 import registration
 from geography import location
 
+OUTBOUND_ROADS = [
+    (origin, destination, km)
+    for origin, edges in G.items()
+    if CITIES[origin]["country"] == "UA"
+    for destination, km, *_ in edges
+    if CITIES[destination]["country"] != "UA"
+]
+
 SOURCES = [
     dict(
         id="exchange",
@@ -106,6 +114,7 @@ class Store:
         self.feed_enabled, self.agents_enabled = True, True
         self.source_enabled = {s["id"]: True for s in SOURCES}
         self.next_batch = time.time() + 5
+        self.feed_batches = 0
         self.speed = 0.25  # 1 real second = 15 simulated minutes
         self.manual_speed = 0.05
         self.stop_event = threading.Event()
@@ -354,7 +363,7 @@ class Store:
             simulation=True,
         )
 
-    def _partner_offers(self, available, limit):
+    def _partner_offers(self, available, limit, outbound):
         """Use part of the ordinary five-second batch to supply returning demo drivers."""
         if limit <= 0 or not self.agents_enabled or not self.source_enabled["partners"]:
             return []
@@ -376,6 +385,11 @@ class Store:
         for vehicle in fleet[:limit]:
             base = vehicle["base"]
             neighbours = [(dest, km) for dest, km, *_ in G[base] if CITIES[dest]["country"] == "UA"]
+            if outbound:
+                border = [(dest, km) for origin, dest, km in OUTBOUND_ROADS if origin == base]
+                if border:
+                    neighbours = border
+                    outbound = False
             if not neighbours:
                 continue
             dest, km = random.choice(neighbours)
@@ -417,11 +431,16 @@ class Store:
             removed = min(len(generated), max(0, len(available) - 48))
             count = min(random.randint(2, 3), 100 - len(available) + removed)
             domestic = [city for city, info in CITIES.items() if info["country"] == "UA"]
-            output = self._partner_offers(available, max(0, count - 1))
+            # One outbound opportunity in every third nonempty batch; the rest stay domestic.
+            outbound = self.feed_batches % 3 == 0
+            output = self._partner_offers(available, max(0, count - 1), outbound)
+            outbound = outbound and all(CITIES[o["b"]]["country"] == "UA" for o in output)
             for _ in range(max(0, count - len(output))):
-                # Ukraine is the primary market; cross-border orders remain secondary.
-                cities = domestic if random.random() < 0.88 else list(CITIES)
-                a, b = random.sample(cities, 2)
+                if outbound:
+                    a, b, _ = random.choice(OUTBOUND_ROADS)
+                    outbound = False
+                else:
+                    a, b = random.sample(domestic, 2)
                 kg, m3 = random.choice([(550, 5), (800, 8), (1100, 10), (5000, 24), (16000, 70)])
                 currency = random.choices(["UAH", "EUR", "PLN", "MDL"], [75, 12, 8, 5])[0]
                 eur = random.randint(350, 1500) if kg < 1200 else random.randint(800, 2400)
@@ -451,6 +470,7 @@ class Store:
                 output.append(self._insert(order, random.choice(enabled), generated=True))
             self.db.commit()
             if output:
+                self.feed_batches += 1
                 self._notify(True)
             return output
 
@@ -764,12 +784,7 @@ class Store:
                     continue
                 if any(t["vehicle_id"] == vehicle["id"] for t in self.trip_plans()):
                     continue
-                orders = [
-                    o
-                    for o in self.orders("available")
-                    if self.source_enabled[o["source"]]
-                    and CITIES[o["a"]]["country"] == CITIES[o["b"]]["country"] == "UA"
-                ]
+                orders = [o for o in self.orders("available") if self.source_enabled[o["source"]]]
                 dedicated = [
                     o
                     for o in orders
