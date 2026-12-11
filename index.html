@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#171717" />
+    <meta
+      name="description"
+      content="CargoFlow — Ukraine-first live logistics, intelligent dispatch and transparent route economics."
+    />
+    <title>CargoFlow — Logistics in motion</title>
+    <link rel="icon" href="/static/assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/static/style.css" />
+    <script type="module" src="/static/app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#overview" aria-label="CargoFlow overview"
+        ><span class="brand-symbol"><i></i><i></i><i></i></span
+        ><span
+          >Cargo<span class="brand-light">Flow</span><small>LOGISTICS INTELLIGENCE</small></span
+        ></a
+      >
+      <nav aria-label="Main navigation">
+        <a href="#overview" class="nav-link active">Overview</a
+        ><a href="#orders" class="nav-link">Order exchange <span id="nav-count">17</span></a
+        ><a href="#fleet" class="nav-link">Driver agents</a>
+      </nav>
+      <div class="topbar-right">
+        <span id="connection" class="connection"><i class="live-dot"></i> Connecting</span
+        ><label class="currency-select"
+          ><span class="sr-only">Display currency</span
+          ><select id="currency">
+            <option value="UAH">₴ UAH</option>
+            <option value="EUR">€ EUR</option>
+            <option value="PLN">zł PLN</option>
+            <option value="MDL">L MDL</option>
+            <option value="USD">$ USD</option>
+          </select></label
+        ><span class="avatar" title="Local dispatcher workspace">DK</span>
+      </div>
+    </header>
+    <main id="overview">
+      <div class="page-eyebrow">
+        <span><span class="tiny-square"></span> YOUR OPERATIONS, CONNECTED</span
+        ><span id="today"></span>
+      </div>
+      <section class="hero" aria-labelledby="hero-title">
+        <img
+          src="/static/assets/logistics.jpg"
+          alt="Freight truck travelling on an open road"
+          class="hero-photo"
+          fetchpriority="high"
+        />
+        <div class="hero-shade"></div>
+        <div class="hero-grid"></div>
+        <div class="hero-content">
+          <span class="eyebrow"
+            ><span class="ua-flag"></span> BUILT FOR UKRAINE. CONNECTED TO EUROPE.</span
+          >
+          <h1 id="hero-title">
+            Better routes.<br />More possibilities<span class="orange">.</span>
+          </h1>
+          <p>Turn every kilometre into an opportunity.</p>
+        </div>
+        <div class="hero-bottom">
+          <span class="hero-caption"><i class="live-dot"></i> One network. Every delivery.</span
+          ><button class="button white" id="hero-add">
+            Create an order <span data-icon="diagonal"></span>
+          </button>
+        </div>
+        <div class="hero-coordinate">
+          49°13′ N &nbsp; 28°28′ E<br /><span>VINNYTSIA, UKRAINE</span>
+        </div>
+      </section>
+      <section class="metrics" aria-label="Live operation statistics">
+        <article class="metric">
+          <div class="metric-top">
+            <span>Available orders</span><span class="metric-icon" data-icon="box"></span>
+          </div>
+          <div class="metric-bottom">
+            <strong id="metric-orders">—</strong
+            ><small id="orders-change">Across your connected sources</small>
+          </div>
+        </article>
+        <article class="metric">
+          <div class="metric-top">
+            <span>Drivers on the road</span><span class="metric-icon" data-icon="truck"></span>
+          </div>
+          <div class="metric-bottom">
+            <strong id="metric-drivers">0 <em>/ 4</em></strong
+            ><small id="driver-caption">Ready for the next opportunity</small>
+          </div>
+        </article>
+        <article class="metric revenue-metric">
+          <div class="metric-top">
+            <span>Revenue received <span class="demo-mini">DEMO</span></span
+            ><span class="metric-icon" data-icon="wallet"></span>
+          </div>
+          <div class="metric-bottom">
+            <strong id="metric-revenue">₴0</strong
+            ><small><span class="positive" id="metric-deliveries">0 deliveries paid</span></small>
+          </div>
+        </article>
+        <article class="metric">
+          <div class="metric-top">
+            <span>Best route profit</span><span class="metric-icon" data-icon="chart"></span>
+          </div>
+          <div class="metric-bottom">
+            <strong id="metric-profit">—</strong
+            ><small id="profit-caption">Calculating route opportunities</small>
+          </div>
+        </article>
+      </section>
+      <div class="workspace-heading">
+        <div>
+          <span class="section-index">01 / THE LIVE NETWORK</span>
+          <h2>A clearer view of every move.</h2>
+        </div>
+        <div class="scope-switch" role="group" aria-label="Operating region">
+          <button class="active" data-scope="ukraine"><span class="ua-flag"></span> Ukraine</button
+          ><button data-scope="europe"><span data-icon="globe"></span> Europe</button>
+        </div>
+      </div>
+      <section class="workspace-grid">
+        <article class="map-panel panel" aria-label="Interactive road cost and driver map">
+          <div class="map-toolbar">
+            <div class="map-title">
+              <span class="tiny-square"></span><strong id="map-title">Ukraine road network</strong
+              ><span class="badge subtle" id="map-cities">16 hubs</span>
+            </div>
+            <div class="map-label-switch" role="group" aria-label="Road label type">
+              <button class="active" data-label="cost">Road costs</button
+              ><button data-label="distance">Distance</button
+              ><button data-label="border">Borders</button>
+            </div>
+          </div>
+          <div id="map" class="map-container">
+            <div class="map-loading">Connecting the network…</div>
+          </div>
+          <div class="map-controls">
+            <button id="zoom-in" class="icon-button" aria-label="Zoom in" data-icon="plus"></button
+            ><button
+              id="zoom-out"
+              class="icon-button"
+              aria-label="Zoom out"
+              data-icon="minus"
+            ></button
+            ><button
+              id="map-reset"
+              class="icon-button"
+              aria-label="Fit operating region"
+              data-icon="expand"
+            ></button
+            ><button
+              id="map-follow"
+              class="icon-button"
+              aria-label="Follow selected driver"
+              data-icon="target"
+            ></button>
+          </div>
+          <div id="road-detail" class="road-detail" hidden></div>
+          <div class="map-legend">
+            <span><i class="legend-line orange-line"></i> Assigned route</span
+            ><span><i class="legend-line dashed"></i> Empty return</span
+            ><span><i class="legend-agent"></i> Driver agent</span
+            ><span class="map-legend-note">Click a road to explore its costs</span>
+          </div>
+          <div class="map-footnote">
+            <span id="map-note">Geographic network · estimated road costs · not navigation</span
+            ><span id="map-live"><i class="live-dot"></i> LIVE TELEMETRY</span>
+          </div>
+        </article>
+        <aside class="dispatch-panel panel">
+          <div class="panel-heading">
+            <div>
+              <span class="section-index">DISPATCH INTELLIGENCE</span>
+              <h3>The next best move.</h3>
+            </div>
+            <button
+              id="scenario-open"
+              class="icon-button"
+              aria-label="Edit optimization settings"
+              data-icon="settings"
+            ></button>
+          </div>
+          <div class="vehicle-picker">
+            <label for="vehicle">Planning for</label
+            ><select id="vehicle">
+              <option value="VAN">Sprinter 314 · Kyiv</option>
+              <option value="TRUCK">MAN TGL · Lviv</option>
+              <option value="SEMI">Volvo FH · Warsaw</option>
+              <option value="CAR">Service vehicle · Kyiv</option>
+            </select>
+            <div id="vehicle-meta" class="vehicle-meta"></div>
+          </div>
+          <div id="recommendations" class="recommendations">
+            <div class="empty-state">Finding the best route…</div>
+          </div>
+          <div class="dispatch-footer">
+            <span id="optimization-status"
+              ><i class="live-dot"></i> Updates with every new order</span
+            ><button class="text-button" id="recalculate">
+              Recalculate <span data-icon="refresh"></span>
+            </button>
+          </div>
+        </aside>
+      </section>
+      <section id="fleet" class="fleet-section">
+        <div class="workspace-heading">
+          <div>
+            <span class="section-index">02 / PEOPLE & POSSIBILITIES</span>
+            <h2>Your fleet, in motion.</h2>
+          </div>
+          <div class="agent-control">
+            <span
+              ><strong>Driver agent mode</strong
+              ><small>Automatically claim & deliver orders</small></span
+            ><button
+              id="agents-toggle"
+              class="switch"
+              role="switch"
+              aria-checked="false"
+              aria-label="Enable autonomous driver simulation"
+            >
+              <i></i>
+            </button>
+          </div>
+        </div>
+        <div id="fleet-cards" class="fleet-cards"></div>
+        <div class="simulation-strip">
+          <span data-icon="info"></span
+          ><span
+            >Live hackathon simulation · 1 second = 15 minutes on the road. Payments are simulated
+            and recorded once per delivered order.</span
+          ><span class="badge">NO REAL CHARGES</span>
+        </div>
+      </section>
+      <div class="bottom-grid">
+        <section id="orders" class="panel orders-panel">
+          <div class="panel-heading">
+            <div>
+              <span class="section-index">03 / THE ORDER EXCHANGE</span>
+              <h3>Opportunities keep moving.</h3>
+            </div>
+            <button class="button primary small" id="add-order">
+              <span data-icon="plus"></span> Add order
+            </button>
+          </div>
+          <div class="order-filters">
+            <label class="search-field"
+              ><span data-icon="search"></span
+              ><input
+                id="order-search"
+                type="search"
+                placeholder="Search city or order ID"
+                aria-label="Search orders" /></label
+            ><select id="source-filter" aria-label="Filter by source">
+              <option value="all">All sources</option></select
+            ><select id="order-status" aria-label="Filter by status">
+              <option value="available">Available</option>
+              <option value="reserved">In transit</option>
+              <option value="completed">Completed</option>
+              <option value="all">All orders</option>
+            </select>
+          </div>
+          <div class="table-scroll">
+            <table class="orders-table">
+              <thead>
+                <tr>
+                  <th>ORDER / SOURCE</th>
+                  <th>PICKUP → DELIVERY</th>
+                  <th>CARGO</th>
+                  <th>REVENUE</th>
+                  <th>STATUS</th>
+                  <th><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody id="order-rows"></tbody>
+            </table>
+          </div>
+          <div class="table-footer">
+            <span id="order-count">Loading orders…</span
+            ><button id="load-more" class="text-button" hidden>
+              Show more <span data-icon="down"></span></button
+            ><span><i class="live-dot"></i> 2–3 new demo orders every 5 sec</span>
+          </div>
+        </section>
+        <aside class="right-stack">
+          <section class="panel sources-panel">
+            <div class="panel-heading">
+              <div>
+                <span class="section-index">ALWAYS CONNECTED</span>
+                <h3>Order sources</h3>
+              </div>
+              <button
+                class="icon-button"
+                id="feed-toggle"
+                aria-label="Pause live order feed"
+                data-icon="pause"
+              ></button>
+            </div>
+            <div id="source-list"></div>
+            <div class="feed-countdown">
+              <span id="feed-status"
+                ><i class="live-dot"></i> Next batch in <b id="countdown">5</b>s</span
+              ><span class="demo-mini">SIMULATED FEEDS</span>
+            </div>
+          </section>
+          <section class="panel payments-panel">
+            <div class="panel-heading">
+              <div>
+                <span class="section-index">DELIVERED. RECEIVED.</span>
+                <h3>Payment activity</h3>
+              </div>
+              <span class="payment-check" data-icon="wallet"></span>
+            </div>
+            <div id="payment-list">
+              <div class="empty-payments">
+                <span data-icon="wallet"></span>
+                <p>A delivery becomes a payment.</p>
+                <small>Start a trip or enable driver agents to see your revenue grow here.</small>
+              </div>
+            </div>
+          </section>
+        </aside>
+      </div>
+      <footer class="footer">
+        <a class="footer-brand" href="#overview">CargoFlow<span class="orange">↗</span></a
+        ><span>Built for Ukraine. Open to possibilities.</span
+        ><button id="rates-open" class="text-button">
+          Exchange rates <span data-icon="diagonal"></span></button
+        ><span>HACKATHON / LIVE DEMO</span>
+      </footer>
+    </main>
+    <dialog id="order-dialog" class="modal order-modal">
+      <div class="modal-heading">
+        <div>
+          <span class="section-index">A NEW OPPORTUNITY</span>
+          <h2>Add an order.</h2>
+        </div>
+        <button
+          class="icon-button"
+          data-close
+          aria-label="Close order form"
+          data-icon="close"
+        ></button>
+      </div>
+      <div class="modal-tabs">
+        <button class="active" data-intake="text">From a message</button
+        ><button data-intake="form">Order form</button>
+      </div>
+      <div id="text-intake">
+        <p class="muted">
+          Paste a dispatcher message in English or Ukrainian. Review the extracted details before
+          adding it.
+        </p>
+        <textarea
+          id="intake-text"
+          rows="4"
+          placeholder="Київ → Львів, 800 кг, 8 м³, 42000 грн. Забрати за 6 год, доставити за 24 год."
+        ></textarea>
+        <div class="intake-actions">
+          <button class="text-button" id="intake-example">Try an example</button
+          ><button class="button primary small" id="parse-order">
+            <span data-icon="bolt"></span> Extract order
+          </button>
+        </div>
+        <p class="hint">Local text parser · no message leaves this app</p>
+      </div>
+      <form id="order-form" hidden>
+        <div id="parse-notice" class="parse-notice" hidden></div>
+        <div class="form-grid">
+          <label>Order ID<input name="id" required maxlength="48" /></label
+          ><label
+            >Type<select name="kind">
+              <option value="cargo">Freight delivery</option>
+              <option value="service">Electrician visit</option>
+            </select></label
+          ><label>Pickup city<select name="a" required></select></label
+          ><label>Delivery city<select name="b" required></select></label
+          ><label>Weight, kg<input name="kg" type="number" min="0" step="any" required /></label
+          ><label>Volume, m³<input name="m3" type="number" min="0" step="any" required /></label
+          ><label
+            >Order revenue<input
+              name="amount"
+              type="number"
+              min="0.01"
+              step="any"
+              required /></label
+          ><label
+            >Currency<select name="currency">
+              <option>UAH</option>
+              <option>EUR</option>
+              <option>PLN</option>
+              <option>MDL</option>
+              <option>USD</option>
+            </select></label
+          ><label
+            >Pickup earliest, hours<input
+              name="early"
+              type="number"
+              min="0"
+              step="any"
+              value="0"
+              required /></label
+          ><label
+            >Pickup within, hours<input
+              name="late"
+              type="number"
+              min="0"
+              step="any"
+              value="48"
+              required /></label
+          ><label
+            >Deliver within, hours<input
+              name="due"
+              type="number"
+              min="0"
+              step="any"
+              value="96"
+              required /></label
+          ><label id="service-duration" hidden
+            >Service duration, hours<input
+              name="service_hours"
+              disabled
+              type="number"
+              min="0.1"
+              step="any"
+              value="2"
+          /></label>
+        </div>
+        <p class="hint">
+          Time windows are relative to departure. Prices are converted to EUR internally for
+          consistent optimization.
+        </p>
+        <div class="modal-actions">
+          <button class="button secondary" type="button" data-close>Cancel</button
+          ><button class="button primary" type="submit">
+            Add to exchange <span data-icon="arrow"></span>
+          </button>
+        </div>
+      </form>
+      <p id="order-error" class="form-error" role="alert"></p>
+    </dialog>
+    <dialog id="scenario-dialog" class="modal">
+      <div class="modal-heading">
+        <div>
+          <span class="section-index">YOUR PLANNING RULES</span>
+          <h2>Route settings.</h2>
+        </div>
+        <button
+          class="icon-button"
+          data-close
+          aria-label="Close settings"
+          data-icon="close"
+        ></button>
+      </div>
+      <form id="scenario-form">
+        <div class="form-grid">
+          <label
+            ><span id="fuel-label">Fuel price, ₴ / litre</span
+            ><input name="price" type="number" min=".01" step="any" required /></label
+          ><label
+            >Road toll multiplier<input
+              name="toll_factor"
+              type="number"
+              min="0"
+              max="100"
+              step=".1"
+              value="1"
+              required /></label
+          ><label
+            >Border delay multiplier<input
+              name="border_factor"
+              type="number"
+              min="0"
+              max="100"
+              step=".1"
+              value="1"
+              required /></label
+          ><label
+            >Minimum useful distance, %<input
+              name="min_useful"
+              type="number"
+              min="0"
+              max="100"
+              value="0"
+              required
+          /></label>
+        </div>
+        <label class="checkbox-label"
+          ><input name="return_base" type="checkbox" checked /> Return to vehicle base</label
+        ><label class="checkbox-label"
+          ><input name="require_backhaul" type="checkbox" /> Require a paid delivery back to
+          base</label
+        >
+        <p class="hint">
+          New recommendations use these rules. Trips already in progress keep their departure
+          settings. Driver agent mode uses default costs and prioritizes domestic jobs.
+        </p>
+        <div class="modal-actions">
+          <button class="button primary" type="submit">
+            Apply & optimize <span data-icon="arrow"></span>
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="rates-dialog" class="modal">
+      <div class="modal-heading">
+        <div>
+          <span class="section-index">ONE VIEW, EVERY CURRENCY</span>
+          <h2>Exchange rates.</h2>
+        </div>
+        <button
+          class="icon-button"
+          data-close
+          aria-label="Close exchange rates"
+          data-icon="close"
+        ></button>
+      </div>
+      <div id="rate-details"></div>
+      <button class="button primary" id="refresh-rates">
+        <span data-icon="refresh"></span> Refresh reference rates
+      </button>
+    </dialog>
+    <dialog id="route-dialog" class="modal route-modal">
+      <div class="modal-heading">
+        <div>
+          <span class="section-index">THE ROUTE, EXPLAINED</span>
+          <h2>Every kilometre accounted for.</h2>
+        </div>
+        <button
+          class="icon-button"
+          data-close
+          aria-label="Close route details"
+          data-icon="close"
+        ></button>
+      </div>
+      <div id="route-details"></div>
+    </dialog>
+    <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+    <div id="global-error" class="global-error" hidden role="alert"></div>
+  </body>
+</html>

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#171717" />
+    <title>Водій · CargoFlow</title>
+    <link rel="icon" href="/static/assets/favicon.svg" />
+    <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css" />
+    <script src="/static/vendor/leaflet/leaflet.js"></script>
+    <link rel="stylesheet" href="/static/portals.css" />
+    <script type="module" src="./app/page.js"></script>
+  </head>
+  <body>
+    <header id="header" class="site-header"></header>
+    <main id="app" class="site-main" aria-busy="true">
+      <div class="loading">Завантаження CargoFlow…</div>
+    </main>
+    <footer id="footer"></footer>
+    <dialog id="dialog" class="dialog"></dialog>
+    <div id="toasts" role="status" aria-live="polite"></div>
+  </body>
+</html>

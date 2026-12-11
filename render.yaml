@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: cargoflow
+    runtime: python
+    region: frankfurt
+    plan: starter
+    numInstances: 1
+    buildCommand: python -m compileall -q app.py hosted.py portals.py server.py store.py workspaces.py registration.py engine.py fleet.py geography.py intake.py currencies.py
+    startCommand: python -u hosted.py
+    healthCheckPath: /healthz
+    disk:
+      name: cargoflow-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: CARGOFLOW_DB
+        value: /var/data/cargoflow.sqlite3
+      - key: CARGOFLOW_STAFF_PASSWORD
+        generateValue: true

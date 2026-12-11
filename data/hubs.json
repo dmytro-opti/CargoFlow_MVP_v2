@@ -1,0 +1,263 @@
+{
+  "cities": {
+    "Kyiv": {
+      "lat": 50.4501,
+      "lon": 30.5234,
+      "country": "UA"
+    },
+    "Lviv": {
+      "lat": 49.8397,
+      "lon": 24.0297,
+      "country": "UA"
+    },
+    "Warsaw": {
+      "lat": 52.2297,
+      "lon": 21.0122,
+      "country": "PL"
+    },
+    "Berlin": {
+      "lat": 52.52,
+      "lon": 13.405,
+      "country": "DE"
+    },
+    "Prague": {
+      "lat": 50.0755,
+      "lon": 14.4378,
+      "country": "CZ"
+    },
+    "Odesa": {
+      "lat": 46.4825,
+      "lon": 30.7233,
+      "country": "UA"
+    },
+    "Chisinau": {
+      "lat": 47.0105,
+      "lon": 28.8638,
+      "country": "MD"
+    },
+    "Vinnytsia": {
+      "lat": 49.2331,
+      "lon": 28.4682,
+      "country": "UA"
+    },
+    "Krakow": {
+      "lat": 50.0647,
+      "lon": 19.945,
+      "country": "PL"
+    },
+    "Budapest": {
+      "lat": 47.4979,
+      "lon": 19.0402,
+      "country": "HU"
+    },
+    "Bucharest": {
+      "lat": 44.4268,
+      "lon": 26.1025,
+      "country": "RO"
+    },
+    "Zhytomyr": {
+      "lat": 50.2547,
+      "lon": 28.6587,
+      "country": "UA"
+    },
+    "Rivne": {
+      "lat": 50.6199,
+      "lon": 26.2516,
+      "country": "UA"
+    },
+    "Ternopil": {
+      "lat": 49.5535,
+      "lon": 25.5948,
+      "country": "UA"
+    },
+    "Khmelnytskyi": {
+      "lat": 49.423,
+      "lon": 26.9873,
+      "country": "UA"
+    },
+    "Chernivtsi": {
+      "lat": 48.2921,
+      "lon": 25.9358,
+      "country": "UA"
+    },
+    "Dnipro": {
+      "lat": 48.4647,
+      "lon": 35.0462,
+      "country": "UA"
+    },
+    "Kharkiv": {
+      "lat": 49.9935,
+      "lon": 36.2304,
+      "country": "UA"
+    },
+    "Poltava": {
+      "lat": 49.5883,
+      "lon": 34.5514,
+      "country": "UA"
+    },
+    "Mykolaiv": {
+      "lat": 46.975,
+      "lon": 31.9946,
+      "country": "UA"
+    },
+    "Uman": {
+      "lat": 48.7484,
+      "lon": 30.2218,
+      "country": "UA"
+    }
+  },
+  "pairs": [
+    [
+      "Kyiv",
+      "Lviv"
+    ],
+    [
+      "Lviv",
+      "Warsaw"
+    ],
+    [
+      "Warsaw",
+      "Berlin"
+    ],
+    [
+      "Berlin",
+      "Prague"
+    ],
+    [
+      "Prague",
+      "Lviv"
+    ],
+    [
+      "Kyiv",
+      "Odesa"
+    ],
+    [
+      "Odesa",
+      "Lviv"
+    ],
+    [
+      "Warsaw",
+      "Prague"
+    ],
+    [
+      "Lviv",
+      "Krakow"
+    ],
+    [
+      "Krakow",
+      "Prague"
+    ],
+    [
+      "Krakow",
+      "Warsaw"
+    ],
+    [
+      "Lviv",
+      "Vinnytsia"
+    ],
+    [
+      "Vinnytsia",
+      "Kyiv"
+    ],
+    [
+      "Vinnytsia",
+      "Chisinau"
+    ],
+    [
+      "Odesa",
+      "Chisinau"
+    ],
+    [
+      "Chisinau",
+      "Bucharest"
+    ],
+    [
+      "Bucharest",
+      "Budapest"
+    ],
+    [
+      "Budapest",
+      "Prague"
+    ],
+    [
+      "Budapest",
+      "Lviv"
+    ],
+    [
+      "Kyiv",
+      "Zhytomyr"
+    ],
+    [
+      "Zhytomyr",
+      "Rivne"
+    ],
+    [
+      "Rivne",
+      "Lviv"
+    ],
+    [
+      "Rivne",
+      "Ternopil"
+    ],
+    [
+      "Lviv",
+      "Ternopil"
+    ],
+    [
+      "Ternopil",
+      "Khmelnytskyi"
+    ],
+    [
+      "Khmelnytskyi",
+      "Vinnytsia"
+    ],
+    [
+      "Ternopil",
+      "Chernivtsi"
+    ],
+    [
+      "Chernivtsi",
+      "Chisinau"
+    ],
+    [
+      "Vinnytsia",
+      "Uman"
+    ],
+    [
+      "Uman",
+      "Odesa"
+    ],
+    [
+      "Kyiv",
+      "Uman"
+    ],
+    [
+      "Kyiv",
+      "Poltava"
+    ],
+    [
+      "Poltava",
+      "Kharkiv"
+    ],
+    [
+      "Poltava",
+      "Dnipro"
+    ],
+    [
+      "Dnipro",
+      "Kharkiv"
+    ],
+    [
+      "Dnipro",
+      "Mykolaiv"
+    ],
+    [
+      "Mykolaiv",
+      "Odesa"
+    ],
+    [
+      "Uman",
+      "Dnipro"
+    ]
+  ]
+}
