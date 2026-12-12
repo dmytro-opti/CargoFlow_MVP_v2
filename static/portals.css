@@ -1569,8 +1569,11 @@ fieldset .form-label {
   body[data-role='driver'][data-shift='idle'] #driver-map {
     order: 4;
   }
-  body[data-role='driver'] #app > details {
+  body[data-role='driver'] #order-board {
     order: 5;
+  }
+  body[data-role='driver'] #app > details {
+    order: 6;
   }
   .site-header {
     scroll-margin-top: 0;
@@ -1637,5 +1640,197 @@ fieldset .form-label {
   }
   .field select:focus-visible {
     outline-offset: -2px;
+  }
+}
+
+.account-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
+  margin: clamp(18px, 5vw, 65px) auto;
+  max-width: 1000px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: white;
+}
+.account-photo {
+  display: flex;
+  align-items: flex-end;
+  min-height: 390px;
+  padding: clamp(24px, 4vw, 52px);
+  color: white;
+  background:
+    linear-gradient(0deg, #121817ed, #12181730),
+    url('/static/assets/logistics.jpg') center / cover;
+}
+.account-photo.client {
+  background-image:
+    linear-gradient(0deg, #141817ef, #14181724), url('/static/assets/warehouse.jpg');
+}
+.account-photo h1 {
+  font-size: clamp(30px, 4.2vw, 58px);
+  letter-spacing: -0.05em;
+  line-height: 1.05;
+  margin: 0.35em 0;
+}
+.account-photo p {
+  max-width: 36ch;
+  line-height: 1.55;
+}
+.account-panel {
+  align-self: center;
+  padding: clamp(20px, 4vw, 48px);
+  min-width: 0;
+}
+.account-modes {
+  display: flex;
+  padding: 4px;
+  background: #f0f1ee;
+  border-radius: 6px;
+  margin-bottom: 24px;
+}
+.account-modes button {
+  flex: 1;
+  background: transparent;
+  padding: 9px 5px;
+  border: 0;
+  border-radius: 4px;
+  font-weight: 650;
+}
+.account-modes [aria-pressed='true'] {
+  background: white;
+  box-shadow: 0 1px 5px #1a201722;
+}
+.account-panel .form-error:empty {
+  display: none;
+}
+.account-panel details summary {
+  cursor: pointer;
+  padding: 9px 0;
+}
+.account-name,
+.account-exit {
+  display: block;
+  padding: 9px;
+  overflow-wrap: anywhere;
+}
+.account-exit {
+  background: white;
+  text-align: left;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+}
+body[data-signin] .site-header nav a,
+body[data-signin] #currency {
+  display: none;
+}
+.driver-identity {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.driver-identity small,
+.order-origin {
+  color: #505951;
+  font-size: 0.78rem;
+}
+.board-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  margin: 12px 0 16px;
+}
+.board-controls .field {
+  min-width: 0;
+}
+.board-controls input {
+  width: 100%;
+}
+.order-card.unavailable {
+  background: #eef0ed;
+  border-color: #d7dad4;
+}
+.order-card.unavailable h4,
+.order-card.unavailable .hint {
+  color: #4c534e;
+}
+.order-card button:disabled {
+  background: #dfe3dd;
+  color: #4c554e;
+  cursor: default;
+  opacity: 1;
+}
+.backhaul-note {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  margin: 10px 0;
+  border-left: 3px solid #27845b;
+  background: #edf6ef;
+  color: #254c38;
+  font-size: 0.82rem;
+}
+.map-inspector {
+  display: grid;
+  gap: 4px;
+  font-family: inherit;
+}
+.map-inspector > strong {
+  font-size: 15px;
+}
+.map-pop-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.map-inspector button,
+.map-follow-stop {
+  border: 1px solid #b5c2b9;
+  border-radius: 4px;
+  background: white;
+  color: #263d30;
+  min-height: 32px;
+  padding: 3px 8px;
+}
+.map-follow-stop {
+  font-weight: 700;
+  box-shadow: 0 2px 6px #0002;
+}
+.leaflet-popup-content .map-inspector {
+  min-width: 160px;
+}
+@media (max-width: 680px) {
+  .account-layout {
+    grid-template-columns: minmax(0, 1fr);
+    margin: 12px 0 20px;
+  }
+  .account-photo {
+    min-height: 165px;
+    padding: 20px;
+  }
+  .account-photo p {
+    margin: 4px 0;
+  }
+  .account-panel {
+    padding: 18px;
+  }
+  .account-modes button,
+  .account-exit,
+  .map-inspector button,
+  .map-follow-stop {
+    min-height: 44px;
+  }
+  .board-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+    gap: 8px;
+  }
+  .board-controls .control {
+    width: 100%;
+  }
+  .order-board,
+  #choices {
+    scroll-margin-top: 16px;
   }
 }

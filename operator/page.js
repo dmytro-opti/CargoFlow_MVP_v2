@@ -387,6 +387,42 @@ async function updateNetwork() {
   network = n;
   map.setNetwork(n);
 }
+function inviteDriver() {
+  const d = dialog(
+    tr('Запросити водія', 'Invite a driver'),
+    `<form id="invite-driver-form" class="flow">
+    <label class="field">${tr('Профіль водія', 'Driver profile')}<select name="driver">${Object.entries(
+      ctx.drivers,
+    )
+      .map(([id, n]) => option(id, n[lang], id === vehicle()?.driver))
+      .join('')}</select></label>
+    <p class="hint">${tr('Передайте одноразовий код обраному водієві. Під час реєстрації він відкриє наявний профіль і призначене авто.', 'Share the one-time code with the selected driver. They can link their existing profile and vehicle when creating their account.')}</p>
+    <button class="btn primary" type="submit">${tr('Створити запрошення', 'Create invitation')}</button><p class="form-error" role="alert"></p>
+    <label class="field" id="invite-result" hidden>${tr('Код дійсний 24 години', 'Code valid for 24 hours')}<input name="code" readonly autocomplete="off"></label></form>`,
+  );
+  const form = d.querySelector('form');
+  form.elements.driver.onchange = () => {
+    $('invite-result').hidden = true;
+    form.querySelector('button').disabled = false;
+    form.querySelector('.form-error').textContent = '';
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    form.querySelector('button').disabled = true;
+    form.elements.driver.disabled = true;
+    try {
+      const result = await api('/api/fleet/invite', { driver: form.elements.driver.value });
+      form.elements.code.value = result.code;
+      $('invite-result').hidden = false;
+      form.elements.code.select();
+    } catch (error) {
+      form.querySelector('.form-error').textContent = error.message;
+      form.querySelector('button').disabled = false;
+    } finally {
+      form.elements.driver.disabled = false;
+    }
+  };
+}
 function selectVehicle(id, scroll = false) {
   selected = id;
   $('vehicle').value = id;
@@ -486,7 +522,7 @@ async function init() {
       .map(([k, l]) => option(k, l))
       .join(
         '',
-      )}</select></div><div class="cf-map" id="map"></div><div class="map-foot"><span><i class="legend"></i>${tr('Обраний рейс', 'Selected route')}</span><span><i class="legend empty-road"></i>${tr('Порожній перегін', 'Empty travel')}</span><span><i class="legend traffic"></i>${tr('Модельована затримка', 'Simulated delay')}</span><span>${tr('Натисніть на дорогу для деталізації', 'Select a road for details')}</span></div></article><aside class="panel"><div class="panel-head"><h3>${tr('Планування рейсу', 'Trip planning')}</h3><button class="icon-btn" id="scenario-open" aria-label="${tr('Умови планування', 'Planning settings')}">${icon('settings', 16)}</button></div><div class="padded flow"><label class="field">${tr('Автомобіль', 'Vehicle')}<select id="vehicle">${vehicles.map((v) => option(v.id, `${vehicleName(v)} · ${city(v.base)}`, v.id === selected)).join('')}</select></label><div class="between"><span class="sub" id="vehicle-meta"></span><button class="text-btn" id="equipment">${tr('Оснащення', 'Equipment')}</button></div><div id="recommendations" class="flow"></div><div class="between"><span id="plan-status" class="sub"></span><button class="text-btn" id="recalc">${icon('refresh', 12)} ${tr('Оновити', 'Refresh')}</button></div></div></aside></div></section><section id="fleet"><div class="section-head"><h2>${tr('Автопарк', 'Fleet')} <span class="chip" id="fleet-count">${vehicles.length}</span></h2><div class="actions"><button id="register-fleet" class="btn light sm">${icon('plus', 14)} ${tr('Реєстрація', 'Registration')}</button><label class="check"><input type="checkbox" id="agents-toggle">${tr('Автодиспетчер', 'Driver agents')}</label></div></div><div id="fleet-cards" class="driver-grid"></div><button class="text-btn" id="more-fleet"></button></section><section id="orders"><div class="section-head"><h2>${tr('Біржа замовлень', 'Order exchange')}</h2><button class="btn primary sm" id="add-order">${icon('plus', 13)} ${tr('Додати', 'Add order')}</button></div><div class="layout"><article class="panel"><div class="filters"><input class="control" type="search" id="order-search" aria-label="${tr('Пошук замовлень', 'Search orders')}" placeholder="${tr('Місто або номер замовлення', 'City or order ID')}"><select class="control" id="source-filter" aria-label="${tr('Джерело', 'Source')}">${option('all', tr('Усі джерела', 'All sources'))}${data.sources.map((s) => option(s.id, sources[s.id])).join('')}</select><select id="order-region" class="control" aria-label="${tr('Напрямок', 'Route region')}">${option('all', tr('Усі напрямки', 'All routes'))}${option('ukraine', tr('По Україні', 'Within Ukraine'))}${option('international', tr('Міжнародні', 'International'))}</select><select id="order-status" class="control" aria-label="${tr('Статус', 'Status')}">${option('all', tr('Усі стани', 'All statuses'))}${Object.entries(
+      )}</select></div><div class="cf-map" id="map"></div><div class="map-foot"><span><i class="legend"></i>${tr('Обраний рейс', 'Selected route')}</span><span><i class="legend empty-road"></i>${tr('Порожній перегін', 'Empty travel')}</span><span><i class="legend traffic"></i>${tr('Модельована затримка', 'Simulated delay')}</span><span>${tr('Натисніть на дорогу для деталізації', 'Select a road for details')}</span></div></article><aside class="panel"><div class="panel-head"><h3>${tr('Планування рейсу', 'Trip planning')}</h3><button class="icon-btn" id="scenario-open" aria-label="${tr('Умови планування', 'Planning settings')}">${icon('settings', 16)}</button></div><div class="padded flow"><label class="field">${tr('Автомобіль', 'Vehicle')}<select id="vehicle">${vehicles.map((v) => option(v.id, `${vehicleName(v)} · ${city(v.base)}`, v.id === selected)).join('')}</select></label><div class="between"><span class="sub" id="vehicle-meta"></span><button class="text-btn" id="equipment">${tr('Оснащення', 'Equipment')}</button></div><div id="recommendations" class="flow"></div><div class="between"><span id="plan-status" class="sub"></span><button class="text-btn" id="recalc">${icon('refresh', 12)} ${tr('Оновити', 'Refresh')}</button></div></div></aside></div></section><section id="fleet"><div class="section-head"><h2>${tr('Автопарк', 'Fleet')} <span class="chip" id="fleet-count">${vehicles.length}</span></h2><div class="actions"><button id="invite-driver" class="btn light sm">${tr('Запросити водія', 'Invite driver')}</button><button id="register-fleet" class="btn light sm">${icon('plus', 14)} ${tr('Реєстрація', 'Registration')}</button><label class="check"><input type="checkbox" id="agents-toggle">${tr('Автодиспетчер', 'Driver agents')}</label></div></div><div id="fleet-cards" class="driver-grid"></div><button class="text-btn" id="more-fleet"></button></section><section id="orders"><div class="section-head"><h2>${tr('Біржа замовлень', 'Order exchange')}</h2><button class="btn primary sm" id="add-order">${icon('plus', 13)} ${tr('Додати', 'Add order')}</button></div><div class="layout"><article class="panel"><div class="filters"><input class="control" type="search" id="order-search" aria-label="${tr('Пошук замовлень', 'Search orders')}" placeholder="${tr('Місто або номер замовлення', 'City or order ID')}"><select class="control" id="source-filter" aria-label="${tr('Джерело', 'Source')}">${option('all', tr('Усі джерела', 'All sources'))}${data.sources.map((s) => option(s.id, sources[s.id])).join('')}</select><select id="order-region" class="control" aria-label="${tr('Напрямок', 'Route region')}">${option('all', tr('Усі напрямки', 'All routes'))}${option('ukraine', tr('По Україні', 'Within Ukraine'))}${option('international', tr('Міжнародні', 'International'))}</select><select id="order-status" class="control" aria-label="${tr('Статус', 'Status')}">${option('all', tr('Усі стани', 'All statuses'))}${Object.entries(
       statuses,
     )
       .map(([k, n]) => option(k, n))
@@ -518,6 +554,7 @@ async function init() {
       }),
   );
   $('vehicle').onchange = (e) => selectVehicle(e.target.value);
+  $('invite-driver').onclick = inviteDriver;
   $('equipment').onclick = () => fleetConfig(vehicle(), refresh);
   $('scenario-open').onclick = () =>
     scenarioDialog(scenario, async (next) => {

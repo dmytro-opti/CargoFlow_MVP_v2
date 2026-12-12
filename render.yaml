@@ -5,7 +5,7 @@ services:
     region: frankfurt
     plan: starter
     numInstances: 1
-    buildCommand: python -m compileall -q app.py hosted.py portals.py server.py store.py workspaces.py registration.py engine.py fleet.py geography.py intake.py currencies.py
+    buildCommand: python -m compileall -q app.py hosted.py portals.py server.py store.py accounts.py workspaces.py registration.py engine.py fleet.py geography.py intake.py currencies.py
     startCommand: python -u hosted.py
     healthCheckPath: /healthz
     disk:

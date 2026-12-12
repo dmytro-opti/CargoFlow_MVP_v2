@@ -128,7 +128,8 @@ def validate_order(order):
         raise ValueError("Choose a supported cargo type")
     if o.get("a") not in G or o.get("b") not in G or o["a"] == o["b"]:
         raise ValueError("Choose two different cities from the road network")
-    if not re.fullmatch(r"[\w-]{1,48}", str(o.get("id", ""))):
+    o["id"] = str(o.get("id", ""))
+    if not re.fullmatch(r"[\w-]{1,48}", o["id"]):
         raise ValueError("Order ID must contain 1–48 letters, digits, underscores or hyphens")
     for key in ("revenue", "kg", "m3", "early", "late", "due", "service_hours"):
         o[key] = float(o.get(key, 0))
@@ -418,6 +419,10 @@ def evaluate(
     )
 
 
+def route_rank(plan):
+    return -plan["profit"], plan["empty_km"], plan["hours"], plan["orders"]
+
+
 def optimize(
     raw=RAW,
     price=1.6,
@@ -445,6 +450,8 @@ def optimize(
             continue
         candidates = [o for o in orders if fits(vehicle, o)]
         routes = []
+        feasible = 0
+        best_by_length = {}
         exact = len(candidates) <= 16
         frontier = [()]
         for depth in (1, 2, 3):
@@ -460,7 +467,8 @@ def optimize(
                     )
                     if partial is None:
                         continue
-                    partials.append((partial["profit"], next_seq))
+                    if depth < 3:
+                        partials.append((partial["profit"], next_seq))
                     if depth >= 2:
                         route = (
                             evaluate(
@@ -480,10 +488,18 @@ def optimize(
                             and route["useful_pct"] >= min_useful
                             and (not require_backhaul or route["paid_return"])
                         ):
-                            routes.append(route)
+                            feasible += 1
+                            if depth not in best_by_length or route_rank(route) < route_rank(
+                                best_by_length[depth]
+                            ):
+                                best_by_length[depth] = route
+                            # Each route has a detailed timeline. Retain only the five shown to callers.
+                            if len(routes) < 5 or route_rank(route) < route_rank(routes[-1]):
+                                routes.append(route)
+                                routes.sort(key=route_rank)
+                                del routes[5:]
             partials.sort(key=lambda p: -p[0])
             frontier = [p[1] for p in (partials if exact else partials[:32])]
-        routes.sort(key=lambda r: (-r["profit"], r["empty_km"], r["hours"], r["orders"]))
         baseline = (
             evaluate(
                 vehicle,
@@ -499,10 +515,10 @@ def optimize(
         )
         result[vehicle["id"]] = dict(
             vehicle=vehicle,
-            feasible=len(routes),
-            routes=routes[:5],
-            best2=next((r for r in routes if len(r["orders"]) == 2), None),
-            best3=next((r for r in routes if len(r["orders"]) == 3), None),
+            feasible=feasible,
+            routes=routes,
+            best2=best_by_length.get(2),
+            best3=best_by_length.get(3),
             baseline=baseline,
             search="exhaustive" if exact else "beam (width 32)",
         )

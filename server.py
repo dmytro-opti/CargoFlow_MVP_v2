@@ -3,15 +3,14 @@
 import json
 import logging
 import math
-import re
-import secrets
 import threading
 from collections import OrderedDict
-from http.cookies import SimpleCookie
+from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+from accounts import AccessError, ROLES, SESSION_SECONDS
 import currencies
 from engine import network, optimize, parse
 from geography import ATLAS, TRAFFIC_LEVELS
@@ -101,13 +100,9 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        if getattr(self, "new_owner", None):
-            self.send_header(
-                "Set-Cookie",
-                f"cf_bookings={self.new_owner}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"
-                + ("; Secure" if getattr(self.server, "secure_cookie", False) else ""),
-            )
-            self.new_owner = None
+        for cookie in getattr(self, "pending_cookies", ()):
+            self.send_header("Set-Cookie", cookie)
+        self.pending_cookies = []
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -139,12 +134,44 @@ class Handler(SimpleHTTPRequestHandler):
             return None
         return super().send_head()
 
-    def client_owner(self):
-        cookie = SimpleCookie(self.headers.get("Cookie", "")).get("cf_bookings")
-        if cookie and re.fullmatch(r"[A-Za-z0-9_-]{36}", cookie.value):
-            return cookie.value
-        self.new_owner = secrets.token_urlsafe(27)
-        return self.new_owner
+    def cookie(self, name):
+        try:
+            morsel = SimpleCookie(self.headers.get("Cookie", "")).get(name)
+        except CookieError:
+            return ""
+        return morsel.value if morsel else ""
+
+    def session_cookie(self, name, value, age, path):
+        secure = "; Secure" if getattr(self.server, "secure_cookie", False) else ""
+        return f"{name}={value}; Path={path}; HttpOnly; SameSite=Lax; Max-Age={age}{secure}"
+
+    def account(self, required=True):
+        role = self.workspace
+        user = self.server.store.accounts.identify(role, self.cookie("cf_" + role))
+        if required and not user:
+            raise AccessError("Sign in to this workspace")
+        return user
+
+    def auth_action(self, action, data):
+        role = self.workspace
+        accounts = self.server.store.accounts
+        name = "cf_" + role
+        path = "/" + role + "/" if self.server.role == "hosted" else "/"
+        if action == "logout":
+            accounts.logout(role, self.cookie(name))
+            self.pending_cookies = [self.session_cookie(name, "", 0, path)]
+            return self.send_json({"account": None})
+        if action not in ("login", "register"):
+            return self.send_json({"error": "Unknown account action"}, 404)
+        legacy = self.cookie("cf_bookings") if role == "client" else None
+        peer = self.client_address[0]
+        if getattr(self.server, "secure_cookie", False):
+            peer = self.headers.get("X-Forwarded-For", peer).split(",")[-1].strip()
+        user, token = accounts.authenticate(role, data, action == "register", peer, legacy)
+        self.pending_cookies = [self.session_cookie(name, token, SESSION_SECONDS, path)]
+        if legacy:
+            self.pending_cookies.append(self.session_cookie("cf_bookings", "", 0, "/"))
+        return self.send_json({"account": user}, 201 if action == "register" else 200)
 
     def read_json(self):
         try:
@@ -164,6 +191,8 @@ class Handler(SimpleHTTPRequestHandler):
         url = urlparse(self.path)
         endpoint, query, store = url.path, parse_qs(url.query), self.server.store
         try:
+            if endpoint == "/api/auth/session" and self.workspace in ROLES:
+                return self.send_json({"account": self.account(required=False)})
             if endpoint == "/api/health":
                 return self.send_json({"status": "ok", "role": self.workspace, "simulation": True})
             if endpoint == "/api/atlas":
@@ -173,11 +202,7 @@ class Handler(SimpleHTTPRequestHandler):
                     dict(
                         role=self.workspace,
                         ports=self.server.ports,
-                        drivers=(
-                            {}
-                            if self.server.role == "hosted" and self.workspace == "client"
-                            else store.drivers()
-                        ),
+                        drivers=store.drivers() if self.workspace == "operator" else {},
                         hosted=self.server.role == "hosted",
                         examples=workspaces.EXAMPLES,
                         fx=currencies.snapshot(),
@@ -186,17 +211,21 @@ class Handler(SimpleHTTPRequestHandler):
             if endpoint == "/api/method":
                 return self.send_json(workspaces.worked_example(store))
             if endpoint == "/api/driver" and self.workspace == "driver":
+                driver = self.account()["subject"]
+                if query.get("driver", [driver])[0] != driver:
+                    raise AccessError("This is another driver’s workspace", 403)
                 return self.send_json(
                     workspaces.driver_state(
                         store,
-                        query.get("driver", ["nataliia"])[0],
+                        driver,
                         query.get("offers", ["1"])[0] != "0",
                         query.get("booking", [""])[0],
                         int(query.get("booking_page", ["0"])[0]),
+                        query.get("filter", ["all"])[0],
                     )
                 )
             if endpoint == "/api/client" and self.workspace == "client":
-                return self.send_json(workspaces.client_state(store, self.client_owner()))
+                return self.send_json(workspaces.client_state(store, self.account()["subject"]))
             if self.workspace != "operator" and endpoint.startswith("/api/"):
                 return self.send_json({"error": "Endpoint unavailable in this workspace"}, 404)
             if endpoint == "/api/bootstrap":
@@ -260,6 +289,8 @@ class Handler(SimpleHTTPRequestHandler):
             if self.public_file():
                 return super().do_GET()
             return self.send_json({"error": "Not found"}, 404)
+        except AccessError as error:
+            self.send_json({"error": str(error)}, error.status)
         except (ValueError, KeyError, TypeError) as error:
             self.send_json({"error": str(error)}, 400)
         except (BrokenPipeError, ConnectionResetError):
@@ -275,21 +306,38 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             data = self.read_json()
             role = self.workspace
+            origin = self.headers.get("Origin")
+            if self.headers.get("Sec-Fetch-Site") == "cross-site" or (
+                origin
+                and urlparse(origin).netloc.casefold() != self.headers.get("Host", "").casefold()
+            ):
+                raise AccessError("Use this workspace to submit changes", 403)
+            if role in ROLES and endpoint.startswith("/api/auth/"):
+                return self.auth_action(endpoint.removeprefix("/api/auth/"), data)
+            user = self.account() if role in ROLES else None
             if role == "client" and endpoint == "/api/client/quote":
                 return self.send_json(workspaces.quote(store, data))
             if role == "client" and endpoint == "/api/client/book":
-                return self.send_json(workspaces.book(store, self.client_owner(), data), 201)
+                return self.send_json(workspaces.book(store, user["subject"], data), 201)
             if role in ("driver", "operator") and endpoint == "/api/registrations":
-                return self.send_json(store.register(data), 201)
+                return self.send_json(
+                    store.register(data, user["subject"] if role == "driver" else None), 201
+                )
             if role == "driver" and endpoint.startswith("/api/driver/"):
-                driver = data.get("driver")
+                driver = user["subject"]
+                if data.get("driver", driver) != driver:
+                    raise AccessError("This is another driver’s workspace", 403)
                 action = endpoint.split("/")[-1]
                 with store.lock:
                     if action == "vehicle":
+                        if store.vehicle(data.get("vehicle_id"))["driver"] not in (None, driver):
+                            raise AccessError("Choose an unassigned vehicle", 403)
                         result = store.assign_vehicle(driver, data.get("vehicle_id"))
                     elif action == "start":
                         result = store.start_trip(
-                            workspaces.driver_vehicle(store, driver)["id"], data.get("order_ids")
+                            workspaces.driver_vehicle(store, driver)["id"],
+                            data.get("order_ids"),
+                            enabled_only=True,
                         )
                     elif action == "accept":
                         result = workspaces.accept_stop(
@@ -312,6 +360,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(result, 201 if action == "start" else 200)
             if role != "operator":
                 return self.send_json({"error": "Endpoint unavailable in this workspace"}, 404)
+            if endpoint == "/api/fleet/invite":
+                return self.send_json(store.accounts.issue_invite(data.get("driver")), 201)
             if endpoint == "/api/fleet/assignment":
                 return self.send_json(
                     store.assign_vehicle(data.get("driver"), data.get("vehicle_id"))
@@ -377,6 +427,8 @@ class Handler(SimpleHTTPRequestHandler):
             if len(parts) == 4 and parts[:2] == ["api", "trips"] and parts[3] == "orders":
                 return self.send_json(store.append_order(parts[2], data.get("order_id")))
             return self.send_json({"error": "Endpoint not found"}, 404)
+        except AccessError as error:
+            self.send_json({"error": str(error)}, error.status)
         except (ValueError, KeyError, TypeError, OverflowError) as error:
             self.send_json({"error": str(error) or "Invalid request"}, 400)
         except (BrokenPipeError, ConnectionResetError):

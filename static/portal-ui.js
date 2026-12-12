@@ -127,6 +127,21 @@ export function vehicleName(v) {
 }
 export function errorText(message) {
   const pairs = [
+    [/incorrect email or password/i, 'Хибна адреса електронної пошти або пароль.'],
+    [
+      /valid email|email address and password/i,
+      'Введіть коректну адресу електронної пошти й пароль.',
+    ],
+    [/password of 12/i, 'Пароль повинен містити від 12 до 256 символів.'],
+    [
+      /invalid or expired driver invitation/i,
+      'Цей код недійсний або вже використаний. Запитайте новий у диспетчера.',
+    ],
+    [/already has an account/i, 'У цього водія вже є акаунт.'],
+    [/unable to create this account/i, 'Не вдалося створити акаунт. Спробуйте увійти.'],
+    [/too many attempts/i, 'Забагато спроб. Спробуйте знову через десять хвилин.'],
+    [/sign in to this workspace/i, 'Увійдіть до свого кабінету.'],
+    [/operator paused this source/i, 'Диспетчер призупинив це джерело.'],
     [/number plate is already/i, 'Автомобіль із таким номером уже зареєстровано.'],
     [
       /tail lift|heaviest lifted|handling equipment/i,
@@ -193,6 +208,7 @@ export async function api(url, data, signal) {
         }),
   });
   const result = await r.json();
+  if (r.status === 401 && document.body.dataset.signedIn) location.reload();
   if (!r.ok) throw Error(errorText(result.error || String(r.status)));
   return result;
 }
@@ -237,7 +253,7 @@ export async function boot(role, nav = []) {
     .join('');
   const label = role === 'technical' ? tr('Методика', 'Methodology') : roleNames[role];
   $('header').innerHTML =
-    `<a href="${workspacePath('/')}${suffix}" class="wordmark" aria-label="CargoFlow">${brand()}</a><span class="role-name">${label}</span><nav aria-label="${tr('Розділи', 'Sections')}">${nav.map(([key, text]) => `<a href="#${key}">${text}</a>`).join('')}${role !== 'technical' ? `<button id="guide-open" class="text-btn" type="button">${tr('Довідка', 'Help')}</button>` : ''}</nav><div class="header-tools"><details class="role-menu"><summary>${icon('layers', 15)} <span>${tr('Кабінети', 'Workspaces')}</span></summary><div>${links}<a href="${workspacePath('/technical')}${suffix}">${tr('Методика розрахунку', 'Calculation method')}</a></div></details><label class="lang"><span class="visually-hidden">${tr('Мова', 'Language')}</span><select id="lang">${option('uk', 'УКР', lang === 'uk')}${option('en', 'EN', lang === 'en')}</select></label><select id="currency" aria-label="${tr('Валюта', 'Currency')}">${Object.keys(
+    `<a href="${workspacePath('/')}${suffix}" class="wordmark" aria-label="CargoFlow">${brand()}</a><span class="role-name">${label}</span><nav aria-label="${tr('Розділи', 'Sections')}">${nav.map(([key, text]) => `<a href="#${key}">${text}</a>`).join('')}${role !== 'technical' ? `<button id="guide-open" class="text-btn" type="button">${tr('Довідка', 'Help')}</button>` : ''}</nav><div class="header-tools"><details class="role-menu"><summary aria-label="${tr('Кабінети', 'Workspaces')}">${icon('layers', 15)} <span>${tr('Кабінети', 'Workspaces')}</span></summary><div>${links}<a href="${workspacePath('/technical')}${suffix}">${tr('Методика розрахунку', 'Calculation method')}</a></div></details><label class="lang"><span class="visually-hidden">${tr('Мова', 'Language')}</span><select id="lang">${option('uk', 'УКР', lang === 'uk')}${option('en', 'EN', lang === 'en')}</select></label><select id="currency" aria-label="${tr('Валюта', 'Currency')}">${Object.keys(
       ctx.fx.rates,
     )
       .map((c) => option(c, c, c === currency))

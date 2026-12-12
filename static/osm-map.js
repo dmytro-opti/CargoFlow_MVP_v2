@@ -6,7 +6,7 @@ import {
   fmt,
   duration,
   money,
-  situations,
+  vehicleName,
   phases,
   icon,
 } from './portal-ui.js';
@@ -38,6 +38,7 @@ export class DispatchMap {
     this.legs = [];
     this.stops = [];
     this.vehicles = new Map();
+    this.following = null;
     this.plans = [];
     this.label = 'cost';
     this.map = L.map(this.el, {
@@ -48,6 +49,7 @@ export class DispatchMap {
       maxZoom: 18,
       attributionControl: true,
     });
+    this.map.on('dragstart', () => this.stopFollowing());
     this.map.attributionControl.setPrefix(false);
     this.map.attributionControl.addAttribution(
       '<a target="_blank" rel="noopener" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>',
@@ -91,10 +93,23 @@ export class DispatchMap {
       const [plus, minus, fit] = wrap.children;
       plus.onclick = () => this.map.zoomIn();
       minus.onclick = () => this.map.zoomOut();
-      fit.onclick = () => this.fit(Boolean(this.legs.length));
+      fit.onclick = () => {
+        this.stopFollowing();
+        this.fit(Boolean(this.legs.length));
+      };
       return wrap;
     };
     controls.addTo(this.map);
+    const tracking = L.control({ position: 'topleft' });
+    tracking.onAdd = () => {
+      this.stopFollow = L.DomUtil.create('button', 'map-follow-stop');
+      this.stopFollow.type = 'button';
+      this.stopFollow.hidden = true;
+      L.DomEvent.disableClickPropagation(this.stopFollow);
+      this.stopFollow.onclick = () => this.stopFollowing();
+      return this.stopFollow;
+    };
+    tracking.addTo(this.map);
     const status = L.control({ position: 'bottomleft' });
     status.onAdd = () => {
       this.status = L.DomUtil.create('span', 'map-status');
@@ -144,6 +159,7 @@ export class DispatchMap {
     this.map.fitBounds(L.latLngBounds(coords), { padding: [26, 24], maxZoom: 13, animate: false });
   }
   setScope(scope) {
+    this.stopFollowing();
     this.scope = scope;
     this.draw();
     this.fit(false);
@@ -197,6 +213,20 @@ export class DispatchMap {
         weight: 4,
         dashArray: e.type === 'empty' ? '8 7' : undefined,
       }).addTo(this.paths);
+      const target = segment.getElement();
+      if (target) {
+        target.setAttribute('tabindex', '0');
+        target.setAttribute('role', 'button');
+        target.setAttribute('aria-label', city(e.from) + ' → ' + city(e.to));
+        target.dataset.road = roadKey(e.from, e.to);
+        target.onkeydown = (event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            segment.fire('click');
+          }
+        };
+      }
+      segment.bindTooltip(esc(city(e.from)) + ' → ' + esc(city(e.to)), { sticky: true });
       segment.on('click', () =>
         this.roadInfo(
           this.network?.edges.find((x) => canonical(x.a, x.b) === canonical(e.from, e.to)),
@@ -262,35 +292,62 @@ export class DispatchMap {
     this.drawLabels();
   }
   roadInfo(edge, leg) {
-    if (this.onRoad && edge) {
-      const direction = leg && this.network?.directions[roadKey(leg.from, leg.to)];
-      return this.onRoad(direction || edge, leg);
-    }
     const a = leg?.from || edge?.a,
       b = leg?.to || edge?.b,
       road = atlas.roads[roadKey(a, b)];
     if (!road) return;
+    const focus = () => {
+      this.stopFollowing();
+      this.map.fitBounds(road.geometry, { padding: [20, 20], maxZoom: 15 });
+    };
+    const reverse = () =>
+      this.roadInfo(
+        this.network?.directions[roadKey(b, a)] || { a: b, b: a },
+        this.legs.find((e) => e.from === b && e.to === a),
+      );
+    if (this.onRoad && edge) {
+      return this.onRoad(this.network?.directions[roadKey(a, b)] || edge, leg, focus, reverse);
+    }
     const p = road.geometry[Math.floor(road.geometry.length / 2)];
-    L.popup()
-      .setLatLng(p)
-      .setContent(
-        `<b>${esc(city(a))} → ${esc(city(b))}</b><br>${esc(road.refs.join(' · '))} · ${fmt(road.km, 1)} ${tr('км', 'km')}<br>${esc(road.streets.slice(0, 2).join(' · '))}`,
-      )
-      .openOn(this.map);
+    const panel = document.createElement('div');
+    panel.className = 'map-inspector';
+    panel.innerHTML = `<strong>${esc(city(a))} → ${esc(city(b))}</strong><small>${esc(road.refs.join(' · ') || tr('Місцева дорога', 'Local road'))}</small>
+      <span>${fmt(road.km, 1)} ${tr('км', 'km')} · ${duration(road.minutes / 60)} OSRM</span>
+      ${leg?.cost != null ? `<span>${tr('Вартість відрізка', 'Planned segment cost')} · ${money(leg.cost, 2)}</span>` : ''}
+      ${leg?.end != null && leg.start != null ? `<span>${tr('Плановий час', 'Planned time')} · ${duration(leg.end - leg.start)}</span>` : ''}
+      <small>${esc(road.streets.slice(0, 3).join(' · '))}</small>
+      <div class="map-pop-actions"><button type="button" data-zoom-road>${tr('Наблизити дорогу', 'Zoom to road')}</button><button type="button" data-reverse-road>${tr('Зворотний напрямок', 'Reverse direction')}</button></div>`;
+    panel.querySelector('[data-zoom-road]').onclick = focus;
+    panel.querySelector('[data-reverse-road]').onclick = reverse;
+    this.roadPopup ??= L.popup({ maxWidth: 250 });
+    const switching =
+      this.roadPopup.isOpen() && this.roadPopup.getElement().contains(document.activeElement);
+    this.roadPopup.setLatLng(p).setContent(panel).openOn(this.map);
+    if (switching) panel.querySelector('[data-reverse-road]').focus({ preventScroll: true });
   }
   drawLabels() {
     if (!this.labels) return;
     this.labels.clearLayers();
-    if (!this.network) return;
-    const active = new Map(this.legs.map((e) => [canonical(e.from, e.to), e]));
+    const active = new Map();
+    for (const leg of this.legs) {
+      const key = canonical(leg.from, leg.to);
+      if (!active.has(key) || active.get(key).type === 'empty') active.set(key, leg);
+    }
     const occupied = [];
-    const edges = [...this.network.edges].sort(
-      (a, b) => Number(active.has(canonical(b.a, b.b))) - Number(active.has(canonical(a.a, a.b))),
-    );
+    const edges = this.network
+      ? [...this.network.edges].sort(
+          (a, b) =>
+            Number(active.has(canonical(b.a, b.b))) - Number(active.has(canonical(a.a, a.b))),
+        )
+      : Array.from(active.values(), (leg) => ({
+          a: leg.from,
+          b: leg.to,
+          km: atlas.roads[roadKey(leg.from, leg.to)]?.km,
+        }));
     for (const edge of edges) {
-      if (!this.visible(edge.a) || !this.visible(edge.b)) continue;
+      if (this.network && (!this.visible(edge.a) || !this.visible(edge.b))) continue;
       const sel = active.get(canonical(edge.a, edge.b));
-      const e = (sel && this.network.directions?.[roadKey(sel.from, sel.to)]) || edge;
+      const e = (sel && this.network?.directions?.[roadKey(sel.from, sel.to)]) || edge;
       if (
         (this.label === 'border' && !e.border_hours) ||
         (this.label === 'traffic' && !e.delay_minutes)
@@ -304,7 +361,7 @@ export class DispatchMap {
         continue;
       occupied.push(pixel);
       const label =
-        this.label === 'distance'
+        this.label === 'distance' || (this.label === 'cost' && sel?.cost == null && e.cost == null)
           ? `${fmt(e.km, 0)} ${tr('км', 'km')}`
           : this.label === 'border'
             ? duration(e.border_hours)
@@ -326,15 +383,27 @@ export class DispatchMap {
         .on('click', () => this.roadInfo(e, sel));
     }
   }
+  vehiclePanel(id, name) {
+    const panel = document.createElement('div');
+    panel.className = 'map-inspector vehicle-inspector';
+    panel.innerHTML = `<strong>${esc(name)}</strong><span data-phase></span><b data-road></b><small data-motion></small><small data-eta></small><button type="button" data-follow-car>${tr('Стежити за авто', 'Follow vehicle')}</button>`;
+    panel.querySelector('button').onclick = () => this.follow(id);
+    return panel;
+  }
   setPositions(list, selected) {
     const keep = new Set();
     for (const p of list) {
       const id = p.vehicle_id;
+      const name = [p.vehicle_name ? vehicleName({ name: p.vehicle_name }) : id, p.plate]
+        .filter(Boolean)
+        .join(' · ');
       keep.add(id);
       let m = this.vehicles.get(id);
       if (!m) {
         m = L.marker([p.lat, p.lon], {
           zIndexOffset: 1000,
+          title: name,
+          alt: name,
           icon: L.divIcon({
             className: 'truck-pin vehicle-pin',
             html: icon('truck', 17),
@@ -342,21 +411,56 @@ export class DispatchMap {
             iconAnchor: [14, 14],
           }),
         }).addTo(this.map);
-        this.vehicles.set(id, m);
         m.on('click', () => this.onDriver?.(id));
+        m.bindPopup(this.vehiclePanel(id, name), { autoPan: false, maxWidth: 250 });
+        m.bindTooltip('');
+        m.getElement().dataset.vehicle = id;
+        this.vehicles.set(id, m);
       }
       m.setLatLng([p.lat, p.lon]);
       m.getElement()?.classList.toggle('selected', id === selected);
-      m.bindTooltip(`${esc(id)} · ${esc(phases[p.phase] || p.phase)}`);
+      m.setTooltipContent(`${esc(name)} · ${esc(phases[p.phase] || p.phase)}`);
+      const panel = m.getPopup().getContent();
+      panel.querySelector('[data-phase]').textContent = phases[p.phase] || p.phase;
+      panel.querySelector('[data-road]').textContent =
+        p.from_city && p.from_city !== p.next_city
+          ? city(p.from_city) + ' → ' + city(p.next_city)
+          : city(p.next_city) || '';
+      panel.querySelector('[data-motion]').textContent = [
+        p.road_speed_kmh != null ? fmt(p.road_speed_kmh) + ' ' + tr('км/год', 'km/h') : '',
+        p.leg_progress != null ? fmt(p.leg_progress) + '% ' + tr('відрізка', 'of segment') : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const remaining = p.delivery_remaining ?? p.remaining;
+      panel.querySelector('[data-eta]').textContent =
+        remaining != null
+          ? (p.delivery_remaining != null
+              ? tr('До доставки', 'Until delivery')
+              : tr('До кінця рейсу', 'Trip remaining')) +
+            ' · ' +
+            duration(remaining)
+          : '';
+      if (id === this.following) this.map.panTo(m.getLatLng(), { animate: false });
     }
     for (const [id, m] of this.vehicles)
       if (!keep.has(id)) {
+        if (id === this.following) this.stopFollowing();
         m.remove();
         this.vehicles.delete(id);
       }
   }
+  stopFollowing() {
+    this.following = null;
+    this.stopFollow.hidden = true;
+  }
   follow(id) {
     const m = this.vehicles.get(id);
-    if (m) this.map.setView(m.getLatLng(), Math.max(9, this.map.getZoom()));
+    if (!m) return;
+    this.following = id;
+    this.stopFollow.hidden = false;
+    this.stopFollow.textContent = tr('Зупинити стеження', 'Stop following') + ' · ' + id;
+    this.map.setView(m.getLatLng(), Math.max(9, this.map.getZoom()), { animate: false });
+    m.openPopup();
   }
 }

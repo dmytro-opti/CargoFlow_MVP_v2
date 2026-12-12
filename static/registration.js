@@ -14,7 +14,7 @@ const capacities = {
   minibus: [450, 3, 8],
   car: [300, 1.5, 3],
 };
-export function registerFleet(done) {
+export function registerFleet(done, vehicleOnly = false) {
   const d = dialog(
     tr('Реєстрація', 'Registration'),
     `<form id="registration-form" class="flow">
@@ -40,6 +40,10 @@ export function registerFleet(done) {
   );
   const form = $('registration-form'),
     f = form.elements;
+  if (vehicleOnly) {
+    f.mode.value = 'vehicle';
+    f.mode.closest('label').hidden = true;
+  }
   let requestId = crypto.randomUUID();
   function options() {
     for (const [id, hidden] of [
@@ -60,10 +64,15 @@ export function registerFleet(done) {
         'Після реєстрації виберіть вільне незакріплене авто або зареєструйте нове.',
         'Then choose an unassigned vehicle or register a new one.',
       ),
-      vehicle: tr(
-        'Авто буде доступне для призначення водієві.',
-        'The vehicle will be available for assignment.',
-      ),
+      vehicle: vehicleOnly
+        ? tr(
+            'Перше авто автоматично закріпиться за вами. Інше можна обрати через «Змінити авто».',
+            'Your first vehicle is assigned to you. Select a replacement under Change vehicle.',
+          )
+        : tr(
+            'Авто буде доступне для призначення водієві.',
+            'The vehicle will be available for assignment.',
+          ),
     }[f.mode.value];
   }
   f.mode.onchange = options;

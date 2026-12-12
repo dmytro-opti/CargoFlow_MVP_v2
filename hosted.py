@@ -38,7 +38,7 @@ class HostedHandler(Handler):
             self.send_json({"status": "ok" if healthy else "starting"}, 200 if healthy else 503)
             return False
         if prefix in ROLES:
-            if prefix in ("operator", "driver") and self.server.staff_token:
+            if prefix == "operator" and self.server.staff_token:
                 supplied = self.headers.get("Authorization", "").encode()
                 if not hmac.compare_digest(supplied, self.server.staff_token):
                     self.send_response(401)
@@ -75,7 +75,9 @@ def main():
         server.staff_token = (
             b"Basic " + base64.b64encode(("dispatch:" + password).encode()) if password else b""
         )
-        server.secure_cookie = os.environ.get("RENDER", "").lower() == "true"
+        server.secure_cookie = os.environ.get("RENDER", "").lower() == "true" or bool(
+            os.environ.get("RAILWAY_ENVIRONMENT_ID")
+        )
         prepare_demo(store)
         store.settle()
         store.dispatch()

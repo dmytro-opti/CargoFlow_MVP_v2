@@ -20,6 +20,7 @@ const sections = [
   ['loads', tr('Сумісність', 'Compatibility')],
   ['economics', tr('Дохід і прибуток', 'Revenue and profit')],
   ['search', tr('Пошук маршруту', 'Route search')],
+  ['backhaul', tr('Рекомендації та зворотний вантаж', 'Driver ranking and return loads')],
   ['extra', tr('Попутні зупинки', 'Along-route stops')],
   ['example', tr('Числовий приклад', 'Worked example')],
 ];
@@ -50,6 +51,23 @@ function render() {
     section(
       'search',
       `<p>${tr('Алгоритм Дейкстри мінімізує оцінку вартості дороги між зупинками. Вага ребра включає пальне порожнього авто, знос, тарифи, збори й оплату часу руху та затримок. Час руху — довше з двох значень: профіль OSRM або відстань при 65 км/год.', 'Dijkstra’s algorithm minimizes an estimated road cost between stops. Edge weights include empty-vehicle fuel, wear, tolls, fees and paid driving and delay time. Driving time is the larger of OSRM profile time and distance divided by 65 km/h.')}</p><p>${tr('Для кожного авто перевіряємо послідовності з двох і трьох замовлень. До 16 сумісних заявок перебираємо всі допустимі продовження. Для більшого набору після кожного кроку зберігаємо 32 найкращі часткові плани. Остаточний порядок — більший прибуток, менше порожніх кілометрів, коротший час. Для водія також доступні окремі прибуткові замовлення.', 'For each vehicle we evaluate two- and three-order sequences. With up to 16 compatible orders, we explore all feasible extensions. For larger sets, each search step keeps the 32 highest-profit partial plans. Final ranking prefers higher profit, then fewer empty kilometres and shorter time. Drivers also receive profitable single-job offers.')}</p><p class="hint">${tr('Це обмежений пошук для окремого авто. Автодиспетчер атомарно резервує доступні замовлення. Глобальний оптимум для всього парку не гарантується.', 'This is a bounded per-vehicle search. Agents reserve available orders atomically. Fleet-wide global optimality is not guaranteed.')}</p>`,
+    ) +
+    section(
+      'backhaul',
+      `<p>${tr(
+        'Вільному водію пропонуємо сумісні рейси за чистим прибутком. Для зворотної заявки пункт доставки має бути ближчим до бази за пункт завантаження. Для кожної прямої заявки окремо перевіряємо до чотирьох повернень із найменшим очікуваним порожнім перегоном. За рівного пробігу спочатку перевіряємо дорожчу заявку. Повторний розрахунок за реальною геометрією враховує вантажність, строки, час відпочинку й під’їзд.',
+        'An idle driver sees feasible trips ranked by net profit. A return order must deliver closer to base than its pickup. For each outbound job we separately test up to four connections with the shortest estimated empty travel, checking the higher fare first for equal distance. We simulate those routes with the actual road geometry, capacity, time windows, breaks and travel to pickup.',
+      )}</p>
+      <div class="formula">ΔΠ = Π(A + B) − Π(A)<br>ΔE = E(A) − E(A + B)</div>
+      <p>${tr(
+        'E — увесь порожній пробіг, включно з під’їздом і поверненням на базу. Позначку даємо лише коли ΔΠ та ΔE додатні. У рейсі замовлення на повернення має йти після останньої доставки. Додаткові зупинки порівнюємо за приростом прибутку. Умови повторно перевіряються під час прийняття.',
+        'E counts all empty kilometres, including repositioning and the final drive home. Both differences must be positive for the Paid return label. On an active trip, a return load follows the final committed delivery. Additional stops rank by marginal profit. Acceptance checks the route and availability again.',
+      )}</p>
+      <h3>${esc(city(o.a))} → ${esc(city(o.b))} → ${esc(city(o.a))}</h3>
+      <p>${tr('До доставки електроніки додаємо зворотну за', 'Add a return electronics delivery priced at')} ${amount(data.return_example.order.amount, o.currency)}.</p>
+      <dl class="data-list"><dt>${tr('Лише туди · прибуток / порожні км', 'Outbound only · profit / empty km')}</dt><dd>${money(r.profit, 2)} / ${fmt(r.empty_km, 1)} km</dd>
+      <dt>${tr('З вантажем назад · прибуток / порожні км', 'With return load · profit / empty km')}</dt><dd>${money(data.return_example.route.profit, 2)} / ${fmt(data.return_example.route.empty_km, 1)} km</dd>
+      <dt class="total">${tr('Додатковий прибуток · пробіг заощаджено', 'Extra profit · empty distance saved')}</dt><dd class="total">+${money(data.return_example.comparison.extra_profit, 2)} · ${fmt(data.return_example.comparison.empty_saved, 1)} km</dd></dl>`,
     ) +
     section(
       'extra',

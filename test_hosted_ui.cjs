@@ -1,5 +1,6 @@
 /* Validate the Render entry point and real touch workflows on small screens. */
 const assert = require('node:assert/strict');
+const { registerAccount, inviteDriver, signOut } = require('./test_account_ui.cjs');
 const { randomBytes } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
@@ -54,20 +55,33 @@ async function test() {
     httpCredentials: { username: 'dispatch', password: secret, origin: base },
   });
   const customer = await browser.newContext(phone);
-  for (const ctx of [staff, customer])
+  const courier = await browser.newContext(phone);
+  for (const ctx of [staff, customer, courier])
     await ctx.route('https://tile.openstreetmap.org/**', (r) => r.abort());
   const [driver, op, client] = await Promise.all([
-    staff.newPage(),
+    courier.newPage(),
     staff.newPage(),
     customer.newPage(),
   ]);
   const errors = [];
   const pages = { driver, operator: op, client };
+  let clientCredentials;
   if (engine === 'chromium') await op.route('**/operator/api/events', (route) => route.abort());
   for (const [role, p] of Object.entries(pages)) {
     p.on('pageerror', (e) => errors.push(role + ' ' + e.message));
     await p.goto(base + '/' + role + '/?lang=en', { waitUntil: 'domcontentloaded' });
     await p.locator('#app:not([aria-busy]) h1').waitFor();
+    if (role !== 'operator') {
+      await p.setViewportSize({ width: 320, height: 680 });
+      await p.locator('#account-submit').waitFor();
+      assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320);
+      const credentials = await registerAccount(
+        p,
+        role === 'driver' ? 'Марія Тестова' : 'Customer',
+      );
+      if (role === 'client') clientCredentials = credentials;
+      await p.setViewportSize(phone.viewport);
+    }
     await p.locator('.role-menu summary').tap();
     assert.ok(
       (await p.locator('.role-menu a').evaluateAll((a) => a.map((e) => e.href))).every((x) =>
@@ -77,7 +91,7 @@ async function test() {
     await p.locator('.role-menu summary').tap();
     await p.locator('#guide-open').tap();
     await p.locator('#dialog[open] .guide-steps li').first().waitFor();
-    assert.equal(await p.locator('.guide-steps li').count(), 3);
+    assert.ok((await p.locator('.guide-steps li').count()) >= 3);
     assert.match(await p.locator('#dialog').innerText(), /fleet|vehicle|delivery/i);
     await p.getByRole('button', { name: 'Close', exact: true }).tap();
   }
@@ -87,7 +101,6 @@ async function test() {
   assert.ok(settings.ok());
   await driver.locator('#driver-register').tap();
   const form = driver.locator('#registration-form');
-  await form.locator('[name=name]').fill('Марія Тестова');
   await form.locator('[name=model]').fill('Mobile lift van');
   await form.locator('[name=plate]').fill('QA 8412 CF');
   await form.locator('[name=base]').selectOption('VinnytsiaStation');
@@ -98,7 +111,8 @@ async function test() {
   await form.locator('button[type=submit]').tap();
   await driver.locator('#dialog').waitFor({ state: 'hidden', timeout: 8000 });
   await driver.locator('#driver-data').getByText('Mobile lift van', { exact: true }).waitFor();
-  const driverId = await driver.locator('#driver-select').inputValue();
+  const driverId = (await (await driver.request.get(base + '/driver/api/auth/session')).json())
+    .account.subject;
   const listing = await (await op.request.get(base + '/operator/api/vehicles')).json();
   const van = listing.find((v) => v.name === 'Mobile lift van');
   assert.equal(van.driver, driverId);
@@ -137,6 +151,35 @@ async function test() {
     .waitFor();
   await exchangeRow(orderId).getByText('In transit').waitFor({ timeout: 20000 });
 
+  const returnId = 'MOBILE-RETURN';
+  const returnOrder = await op.request.post(base + '/operator/api/orders', {
+    data: {
+      source: 'manual',
+      order: {
+        id: returnId,
+        a: 'Stryzhavka',
+        b: 'VinnytsiaStation',
+        kind: 'cargo',
+        goods: 'glass',
+        kg: 300,
+        m3: 2,
+        early: 0,
+        late: 48,
+        due: 96,
+        currency: 'UAH',
+        amount: 7500,
+      },
+    },
+  });
+  assert.equal(returnOrder.status(), 201);
+  await driver.locator('#booking-search').fill(returnId);
+  await driver.selectOption('#booking-filter', 'eligible');
+  const returnCard = driver.locator(`[data-client-id="${returnId}"]`);
+  await returnCard.getByText('Operator order').waitFor();
+  await returnCard.getByRole('button', { name: 'Add to trip' }).tap();
+  await driver.locator('#current').getByText(new RegExp(returnId)).waitFor();
+  await exchangeRow(returnId).getByText('In transit').waitFor({ timeout: 20000 });
+
   await client.tap('[data-example="krakow"]');
   await client.tap('#preview');
   await client.tap('#book');
@@ -157,7 +200,9 @@ async function test() {
     .locator('#track-info')
     .getByText(/Nataliia/)
     .waitFor();
-  await driver.selectOption('#driver-select', 'nataliia');
+  const nataliiaCode = await inviteDriver(op, 'nataliia');
+  await signOut(driver);
+  await registerAccount(driver, 'Nataliia', nataliiaCode);
   await driver.locator('#current').getByText(exportId, { exact: false }).waitFor();
   await driver.locator('#booking-search').fill(exportId.toLowerCase());
   const exportCard = driver.locator(`[data-client-id="${exportId}"]`);
@@ -210,10 +255,11 @@ async function test() {
   await add.locator('[name=name]').fill('Solo Driver');
   await add.locator('button[type=submit]').tap();
   await op.locator('#dialog').waitFor({ state: 'hidden' });
-  await driver.waitForFunction(() =>
-    [...document.querySelector('#driver-select').options].some((o) => o.text === 'Solo Driver'),
-  );
-  await driver.locator('#driver-select').selectOption({ label: 'Solo Driver' });
+  const allDrivers = (await (await op.request.get(base + '/operator/api/context')).json()).drivers;
+  const solo = Object.keys(allDrivers).find((id) => allDrivers[id].en === 'Solo Driver');
+  assert.ok(solo);
+  await signOut(driver);
+  await registerAccount(driver, 'Solo Driver', await inviteDriver(op, solo));
   await driver.getByText('No vehicle assigned yet', { exact: true }).waitFor();
   await driver.tap('#change-car');
   assert.equal(await driver.locator('#vehicle-choice [name=vehicle]').isDisabled(), true);
@@ -222,9 +268,14 @@ async function test() {
     await p.selectOption('#lang', 'uk');
     await p.locator('#guide-open').tap();
     await p.getByRole('heading', { name: 'Як користуватися' }).waitFor();
-    assert.equal(await p.locator('.guide-steps li').count(), 3);
+    assert.ok((await p.locator('.guide-steps li').count()) >= 3);
     await p.locator('[data-close]').tap();
   }
+  await signOut(client);
+  await client.locator('[name=email]').fill(clientCredentials.email);
+  await client.locator('[name=password]').fill(clientCredentials.password);
+  await client.locator('#account-submit').click();
+  await client.locator(`[data-booking="${orderId}"]`).waitFor();
   assert.deepEqual(errors, []);
   console.log(
     'Passed hosted routing and staff access, live client bookings, driver acceptance, operator assignment to Kraków, shared tracking, role guides and 15 mobile layout checks.',

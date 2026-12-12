@@ -1,5 +1,6 @@
 /* End-to-end checks run against a private, disposable three-portal simulation. */
 const assert = require('node:assert/strict');
+const { registerAccount, inviteDriver } = require('./test_account_ui.cjs');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { mkdtempSync, rmSync } = require('node:fs');
@@ -94,14 +95,20 @@ async function test() {
   assert.equal(initial.trips.length, 15);
   assert.equal(new Set(initial.vehicles.map((v) => v.name)).size, 16);
   assert.equal(new Set(initial.vehicles.map((v) => v.driver)).size, 16);
-  assert.equal(await driver.locator('#driver-select option').count(), 16);
+  await registerAccount(driver, 'Наталія Бондар', await inviteDriver(op, 'nataliia'));
+  await registerAccount(client, 'Віктор Клієнт');
+  assert.match(await driver.locator('#driver-name').innerText(), /Наталія/);
+  assert.match(await tech.locator('#backhaul').innerText(), /ΔΠ/);
   assert.equal(await op.locator('#vehicle option').count(), 16);
   assert.match(await op.locator('h1').innerText(), /Диспетчерська/);
   assert.match(await tech.locator('#example').innerText(), /Стрижавка/);
   await op.locator('.road-tag').first().click({ force: true });
   await op.locator('#dialog[open]').waitFor();
   assert.match(await op.locator('#dialog').innerText(), /OSM|OpenStreetMap/);
-  await op.locator('[data-close]').click();
+  const direction = await op.locator('#dialog h2').innerText();
+  await op.locator('#reverse-road').click();
+  assert.notEqual(await op.locator('#dialog h2').innerText(), direction);
+  await op.locator('#focus-road').click();
   await op.selectOption('#map-label', 'distance');
   await op.locator('[data-scope="europe"]').click();
   assert.equal(await op.locator('.city-group').count(), 25);
@@ -128,6 +135,12 @@ async function test() {
   await op.fill('#order-search', 'QA-GLASS');
   await op.getByText('QA-GLASS', { exact: true }).waitFor();
   await op.fill('#order-search', '');
+  await driver.selectOption('#booking-filter', 'ineligible');
+  const incompatible = driver.locator('[data-client-id="QA-GLASS"]');
+  await incompatible.locator('button:disabled').waitFor();
+  assert.match(await incompatible.getAttribute('class'), /unavailable/);
+  await driver.selectOption('#booking-filter', 'eligible');
+  await incompatible.waitFor({ state: 'detached' });
   console.log(
     'Passed fleet, map graph and labels, offline geometry, overseas view, FX, text intake and methodology.',
   );
@@ -148,14 +161,11 @@ async function test() {
   await client.locator('[data-booking]').waitFor();
   const id = await client.locator('[data-booking]').first().getAttribute('data-booking');
   const other = await browser.newContext();
-  assert.equal(
-    (await json({ request: other.request }, url.client + '/api/client')).bookings.length,
-    0,
-  );
+  assert.equal((await other.request.get(url.client + '/api/client')).status(), 401);
   await other.close();
-  const offer = driver.locator('#offers .route-card').filter({ hasText: id });
-  await offer.locator('[data-take]').first().waitFor({ timeout: 15000 });
-  await offer.locator('[data-take]').first().click();
+  const claim = driver.locator(`[data-client-id="${id}"] [data-claim]`);
+  await claim.waitFor({ timeout: 15000 });
+  await claim.click();
   await driver.locator('#current').getByText(new RegExp(id)).waitFor();
   await client
     .locator('#track-info')
@@ -164,12 +174,25 @@ async function test() {
   await op.selectOption('#vehicle', 'SHUTTLE');
   await op.locator('#recommendations').getByText(id, { exact: true }).waitFor();
   const extra = driver.locator('#offers .route-card').filter({ hasText: 'ST-105' });
+  await extra.locator('.backhaul-note').waitFor();
   await extra.locator('[data-preview]').click();
+  await driver.locator('.road-tag').first().dispatchEvent('click');
+  await driver.locator('.map-inspector [data-reverse-road]').click();
+  await driver.locator('.map-inspector [data-zoom-road]').click();
+  await driver.locator('.leaflet-popup-close-button').click();
   await extra.locator('[data-take]').click();
   await driver
     .locator('#current')
     .getByText(/ST-105/)
     .waitFor();
+  await driver.click('#follow');
+  await driver.locator('.vehicle-inspector [data-motion]').waitFor();
+  await driver.locator('.map-follow-stop').click();
+  await driver
+    .locator('.leaflet-popup')
+    .filter({ has: driver.locator('.vehicle-inspector') })
+    .getByRole('button', { name: 'Close popup' })
+    .click();
   const one = await json(driver, url.driver + '/api/driver?driver=nataliia&offers=0');
   await driver.click('#report-open');
   await driver.fill('#report [name=minutes]', '12');

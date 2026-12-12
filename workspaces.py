@@ -7,9 +7,10 @@ from functools import lru_cache
 from uuid import uuid4
 
 from currencies import SUPPORTED, snapshot, to_eur
-from engine import G, SIMULATION_VEHICLES, evaluate, optimize, validate_order
+from engine import G, SIMULATION_VEHICLES, evaluate, optimize, route_rank, validate_order
 from fleet import FLEET, apply_report, fits
 from geography import ATLAS
+from store import SUBMITTED, submitted_order
 
 EXAMPLES = [
     dict(
@@ -197,7 +198,9 @@ def driver_vehicle(store, driver, required=True):
 
 def legs(route):
     return [
-        {k: e[k] for k in ("from", "to", "km", "type", "end")} for e in route["events"] if "km" in e
+        {k: e[k] for k in ("from", "to", "km", "type", "start", "end", "cost") if k in e}
+        for e in route["events"]
+        if "km" in e
     ]
 
 
@@ -215,30 +218,91 @@ def route_offer(route, by_id):
     )
 
 
+def backhaul_value(baseline, plan, vehicle, order):
+    """Compare two complete routes returning to the same base, including empty pickup travel."""
+    base = vehicle["base"]
+    if not baseline["return_empty_km"] or (
+        shortest_distance(order["b"], base)[0] >= shortest_distance(order["a"], base)[0]
+    ):
+        return None
+    gain = round(plan["profit"] - baseline["profit"], 2)
+    saved = round(baseline["empty_km"] - plan["empty_km"], 2)
+    if gain <= 0 or saved <= 0:
+        return None
+    return dict(
+        order_id=order["id"],
+        extra_profit=gain,
+        empty_saved=saved,
+        before_empty_km=baseline["empty_km"],
+        after_empty_km=plan["empty_km"],
+    )
+
+
+def return_pairs(vehicle, singles, by_id, traffic):
+    base = vehicle["base"]
+    inbound = [
+        o
+        for o in by_id.values()
+        if shortest_distance(o["b"], base)[0] < shortest_distance(o["a"], base)[0]
+    ]
+    for outbound in singles:
+        first = by_id[outbound["orders"][0]]
+        if not outbound["return_empty_km"]:
+            continue
+        possible = []
+        for order in inbound:
+            if order["id"] == first["id"]:
+                continue
+            empty = (
+                shortest_distance(first["b"], order["a"])[0]
+                + shortest_distance(order["b"], base)[0]
+            )
+            if empty < outbound["return_empty_km"]:
+                possible.append((empty, -order["revenue"], order["id"]))
+        # Test the four least-empty connections per outbound, including jobs outside the chain shortlist.
+        for _, _, oid in sorted(possible)[:4]:
+            order = by_id[oid]
+            pair = evaluate(vehicle, [first, order], traffic=traffic)
+            if pair and (gain := backhaul_value(outbound, pair, vehicle, order)):
+                yield pair | {"backhaul": gain}
+
+
 def idle_offers(store, vehicle, available):
     candidates = [o for o in available if fits(vehicle, o)]
     by_id = {o["id"]: o for o in candidates}
-    singles = [r for o in candidates if (r := evaluate(vehicle, [o], traffic=store.traffic))]
+    singles = sorted(
+        (r for o in candidates if (r := evaluate(vehicle, [o], traffic=store.traffic))),
+        key=route_rank,
+    )
     ranked = optimize(candidates, vehicles=[vehicle], traffic=store.traffic)[vehicle["id"]][
         "routes"
     ]
-    singles.sort(key=lambda r: -r["profit"])
-    # Show immediate single jobs and a choice of profitable chains.
-    client_singles = [r for r in singles if by_id[r["orders"][0]].get("source") == "client"][:3]
-    local_offers = [
-        r for r in singles if by_id[r["orders"][0]].get("offered_vehicle") == vehicle["id"]
-    ][:2]
+    submitted = [r for r in singles if submitted_order(by_id[r["orders"][0]])][:3]
+    local = [r for r in singles if by_id[r["orders"][0]].get("offered_vehicle") == vehicle["id"]][
+        :2
+    ]
     choices = {
-        tuple(r["orders"]): r for r in singles[:3] + ranked[:2] + client_singles + local_offers
+        tuple(r["orders"]): r
+        for r in singles[:3]
+        + ranked[:2]
+        + submitted
+        + local
+        + heapq.nsmallest(2, return_pairs(vehicle, singles, by_id, store.traffic), key=route_rank)
     }
-    choices = sorted(choices.values(), key=lambda r: -r["profit"])
-    recommendations = [route_offer(r, by_id) for r in choices if r["profit"] > 0]
-    booking_actions = {
-        r["orders"][0]: dict(action="start", profit=r["profit"])
-        for r in singles
-        if by_id[r["orders"][0]]["source"] == "client"
-    }
-    return recommendations, booking_actions
+    recommendations = []
+    for plan in sorted(choices.values(), key=route_rank):
+        if plan["profit"] <= 0:
+            continue
+        offer = route_offer(plan, by_id)
+        if plan.get("backhaul"):
+            offer["backhaul"] = plan["backhaul"]
+        elif len(offer["stops"]) > 1:
+            baseline = evaluate(vehicle, offer["stops"][:-1], traffic=store.traffic)
+            if baseline:
+                offer["backhaul"] = backhaul_value(baseline, plan, vehicle, offer["stops"][-1])
+        recommendations.append(offer)
+    actions = {r["orders"][0]: dict(action="start", profit=r["profit"]) for r in singles}
+    return recommendations, actions
 
 
 def committed_legs(route, elapsed):
@@ -307,51 +371,78 @@ def insertion_options(store, trip, candidates, only_slot=None):
                 eta=pickup["end"] - elapsed,
                 after=orders[slot - 1]["b"] if slot else vehicle["base"],
                 plan=plan,
+                backhaul=backhaul_value(original, plan, vehicle, order)
+                if slot == len(orders)
+                else None,
             )
-            if best is None or profit > best["profit"]:
+            if best is None or route_rank(plan) < route_rank(best["plan"]):
                 best = offer
         if best:
             result.append(best)
-    return sorted(result, key=lambda x: (-x["profit"], x["km"], x["order"]["id"]))
+    return sorted(
+        result,
+        key=lambda x: (-x["profit"], x["plan"]["empty_km"], x["plan"]["hours"], x["order"]["id"]),
+    )
 
 
-def driver_bookings(store, state, trips, actions, search, page):
-    """Page through confirmed client orders independently of the profit-ranked offers."""
+def driver_bookings(store, state, trips, actions, search, page, selection):
+    """Rank the whole open board before paging. Fetch only the requested slice of history."""
     size = 6
-    if not 0 <= page <= 2**31 - 1:
-        raise ValueError("Invalid bookings page")
+    if not 0 <= page <= 2**31 - 1 or selection not in ("all", "eligible", "ineligible", "assigned"):
+        raise ValueError("Invalid order board filter or page")
+    # SQLite upper() is ASCII-only. Casefold the small, open pool in Python.
+    query = search.strip().casefold()
     rows = store.db.execute(
-        """SELECT o.payload, o.status, p.driver_id
-           FROM client_orders c JOIN orders o ON o.id=c.order_id
-           LEFT JOIN payments p ON p.order_id=c.order_id
-           WHERE instr(c.order_id, upper(?)) > 0
-           ORDER BY CASE o.status WHEN 'available' THEN 0 WHEN 'reserved' THEN 1 ELSE 2 END,
-                    c.rowid DESC LIMIT ? OFFSET ?""",
-        (search.strip(), size + 1, page * size),
-    ).fetchall()
-    assigned = {o["id"]: t.get("driver") for t in trips for o in t["orders"]}
+        f"SELECT id,payload FROM orders WHERE status='available' AND {SUBMITTED} ORDER BY rowid DESC"
+    )
     vehicle = (state["trip"] or {}).get("vehicle") or state["vehicle"]
     items = []
-    for row in rows[:size]:
-        order = json.loads(row["payload"])
-        oid = order["id"]
-        item = dict(order=order, status=row["status"], driver=row["driver_id"] or assigned.get(oid))
-        if row["status"] == "available":
-            if oid in actions:
-                item.update(actions[oid])
-            elif not store.source_enabled["client"]:
-                item["reason"] = "paused"
-            elif not vehicle:
-                item["reason"] = "no_vehicle"
-            elif not fits(vehicle, order):
-                item["reason"] = "equipment"
-            else:
-                item["reason"] = "current_trip" if state["trip"] else "route"
+    for row in rows:
+        order = dict(json.loads(row["payload"]), id=row["id"])
+        if selection == "assigned" or query not in order["id"].casefold():
+            continue
+        action = actions.get(order["id"])
+        if (selection == "eligible" and not action) or (selection == "ineligible" and action):
+            continue
+        item = dict(order=order, status="available")
+        if action:
+            item.update(action)
+        elif not store.source_enabled[order["source"]]:
+            item["reason"] = "paused"
+        elif not vehicle:
+            item["reason"] = "no_vehicle"
+        elif not fits(vehicle, order):
+            item["reason"] = "equipment"
+        else:
+            item["reason"] = "current_trip" if state["trip"] else "route"
         items.append(item)
-    return dict(items=items, page=page, has_more=len(rows) > size)
+    items.sort(key=lambda i: ("action" not in i, -i.get("profit", 0)))
+    start = page * size
+    result = items[start : start + size + 1]
+    if selection in ("all", "assigned") and len(result) <= size:
+        history = store.db.execute(
+            f"""SELECT o.id, o.payload, o.status, p.driver_id
+            FROM orders o LEFT JOIN payments p ON p.order_id=o.id
+            WHERE o.status IN ('reserved','completed') AND {SUBMITTED} AND instr(casefold(o.id),?)>0
+            ORDER BY CASE o.status WHEN 'reserved' THEN 0 ELSE 1 END, o.rowid DESC LIMIT ? OFFSET ?""",
+            (query, size + 1 - len(result), max(0, start - len(items))),
+        )
+        assigned = {str(o["id"]): t.get("driver") for t in trips for o in t["orders"]}
+        names = store.drivers()
+        for row in history:
+            order = dict(json.loads(row["payload"]), id=row["id"])
+            driver = row["driver_id"] or assigned.get(order["id"])
+            result.append(
+                dict(
+                    order=order, status=row["status"], driver=driver, driver_name=names.get(driver)
+                )
+            )
+    return dict(items=result[:size], page=page, has_more=len(result) > size, filter=selection)
 
 
-def driver_state(store, driver, with_offers=True, booking_search="", booking_page=0):
+def driver_state(
+    store, driver, with_offers=True, booking_search="", booking_page=0, booking_filter="all"
+):
     with store.lock:
         v = driver_vehicle(store, driver, required=False)
         trips = store.trip_plans()
@@ -359,7 +450,7 @@ def driver_state(store, driver, with_offers=True, booking_search="", booking_pag
         position = store.position(trip) if trip else None
         data = dict(
             driver=driver,
-            drivers=store.drivers(),
+            drivers={driver: store.drivers()[driver]},
             vehicle=v,
             trip=trip,
             position=position,
@@ -369,6 +460,7 @@ def driver_state(store, driver, with_offers=True, booking_search="", booking_pag
             fleet=[
                 dict(x, busy=any(t["vehicle_id"] == x["id"] for t in trips))
                 for x in store.vehicles()
+                if x["driver"] in (None, driver)
             ],
         )
         if with_offers:
@@ -388,12 +480,13 @@ def driver_state(store, driver, with_offers=True, booking_search="", booking_pag
                 actions = {
                     opt["order"]["id"]: dict(action="add", slot=opt["slot"], profit=opt["profit"])
                     for opt in options
-                    if opt["order"]["source"] == "client"
                 }
             else:
-                data["offers"], actions = idle_offers(store, v, available)
+                if v["id"] not in store.idle_offers:
+                    store.idle_offers[v["id"]] = idle_offers(store, v, available)
+                data["offers"], actions = store.idle_offers[v["id"]]
             data["bookings"] = driver_bookings(
-                store, data, trips, actions, booking_search, booking_page
+                store, data, trips, actions, booking_search, booking_page, booking_filter
             )
         elif not v:
             data["offers"] = []
@@ -584,7 +677,22 @@ def client_state(store, owner):
                 item.update(
                     driver=trip.get("driver", store.vehicle(trip["vehicle_id"])["driver"]),
                     vehicle=trip["vehicle_id"],
-                    position={k: p[k] for k in ("lat", "lon", "vehicle_id", "phase")},
+                    position={
+                        k: p[k]
+                        for k in (
+                            "lat",
+                            "lon",
+                            "vehicle_id",
+                            "vehicle_name",
+                            "plate",
+                            "phase",
+                            "from_city",
+                            "next_city",
+                            "road_speed_kmh",
+                            "leg_progress",
+                        )
+                    }
+                    | {"delivery_remaining": max(0, delivery["end"] - p["elapsed"])},
                     remaining=max(0, delivery["end"] - p["elapsed"]),
                     late=delivery["end"] > o["due"],
                 )
@@ -598,7 +706,8 @@ def client_state(store, owner):
 
 
 def worked_example(store):
-    vehicle = dict(store.vehicle("VAN"), base="VinnytsiaStation", goods=["electronics"])
+    van = next(v for v in SIMULATION_VEHICLES if v["id"] == "VAN")
+    vehicle = dict(van, base="VinnytsiaStation", goods=["electronics"])
     order = validate_order(
         dict(
             id="EX-01",
@@ -616,11 +725,21 @@ def worked_example(store):
             revenue=to_eur(3900, "UAH"),
         )
     )
+    outbound = evaluate(vehicle, [order])
+    inbound = dict(
+        order, id="EX-02", a=order["b"], b=order["a"], amount=3300, revenue=to_eur(3300, "UAH")
+    )
+    paired = evaluate(vehicle, [order, inbound])
     return dict(
         order=order,
         vehicle=vehicle,
         scenario=dict(price=1.6, traffic="typical", return_base=True),
-        route=evaluate(vehicle, [order]),
+        route=outbound,
+        return_example=dict(
+            order=inbound,
+            route=paired,
+            comparison=backhaul_value(outbound, paired, vehicle, inbound),
+        ),
         map_date=ATLAS["retrieved"],
         fx=snapshot(),
     )

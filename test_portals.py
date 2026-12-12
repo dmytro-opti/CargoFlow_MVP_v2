@@ -1,6 +1,8 @@
 """Regression cases for shared dispatch, real road geometry and the three role workflows."""
 
+import json
 import sqlite3
+import time
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -73,6 +75,134 @@ class PortalTests(unittest.TestCase):
         self.store.save_vehicle("SHUTTLE", {"seats": 2})
         self.assertEqual(self.store._trip(trip["id"])["vehicle"]["seats"], 8)
         self.assertNotIn("SHUTTLE", quote(self.store, TRANSFER)["vehicles"])
+
+    def test_operator_and_client_board_filters_before_pagination(self):
+        store = self.store
+        client, _ = self.book_transfer()
+        fare = quote(store, TRANSFER)["order"]
+        for i in range(9):
+            store.add(dict(fare, id=f"ACCEPT-{i}", revenue=1000 - i * 10), "dispatch")
+        heavy = dict(
+            id="LIFT-ONLY",
+            a="Yakushyntsi",
+            b="Lityn",
+            goods="glass",
+            kg=700,
+            m3=2,
+            lift_load_kg=700,
+            revenue=2000,
+            late=96,
+            due=160,
+        )
+        store.add(heavy, "text")
+
+        def page(selection="all", number=0, search=""):
+            return driver_state(
+                store,
+                "nataliia",
+                booking_search=search,
+                booking_page=number,
+                booking_filter=selection,
+            )["bookings"]
+
+        first = page("eligible")
+        self.assertTrue(first["has_more"])
+        combined = first["items"] + page("eligible", 1)["items"]
+        self.assertEqual(
+            [x["order"]["id"] for x in combined], [f"ACCEPT-{i}" for i in range(9)] + [client]
+        )
+        grey = page("ineligible")["items"]
+        self.assertEqual(
+            [(x["order"]["id"], x["reason"]) for x in grey], [("LIFT-ONLY", "equipment")]
+        )
+        self.assertFalse(page("eligible", search="LIFT")["items"])
+        store.configure({"sources": {"dispatch": False}})
+        self.assertEqual(page("ineligible", search="accept-0")["items"][0]["reason"], "paused")
+        with self.assertRaisesRegex(ValueError, "paused"):
+            store.start_trip("SHUTTLE", ["ACCEPT-0"], enabled_only=True)
+        self.assertTrue(all(o["id"] != client for t in store.trip_plans() for o in t["orders"]))
+        store.start_trip("SHUTTLE", [client])
+        self.assertEqual(page("assigned")["items"][0]["order"]["id"], client)
+
+    def test_numeric_reference_from_an_older_operator_import_is_actionable(self):
+        order = self.store.add(dict(quote(self.store, TRANSFER)["order"], id=12345), "manual")
+        self.assertEqual(order["id"], "12345")
+        with self.store.db:
+            self.store.db.execute(
+                "UPDATE orders SET payload=json_set(payload,'$.id',12345) WHERE id='12345'"
+            )
+        page = driver_state(self.store, "nataliia", booking_search="234")["bookings"]
+        self.assertEqual(page["items"][0]["order"]["id"], "12345")
+        self.assertEqual(page["items"][0]["action"], "start")
+        self.store.start_trip("SHUTTLE", ["12345"], enabled_only=True)
+
+    def test_paid_return_compares_round_trips_and_net_profit(self):
+        example = worked_example(self.store)
+        r, pair = example["route"], example["return_example"]
+        value = pair["comparison"]
+        self.assertAlmostEqual(
+            value["extra_profit"], pair["route"]["profit"] - r["profit"], places=2
+        )
+        self.assertAlmostEqual(
+            value["empty_saved"], r["empty_km"] - pair["route"]["empty_km"], places=2
+        )
+        self.assertGreater(value["extra_profit"], 0)
+        self.assertGreater(value["empty_saved"], 0)
+        self.store.dispatch()
+        offers = driver_state(self.store, "nataliia")["offers"]
+        self.assertEqual(
+            [o["profit"] for o in offers], sorted([o["profit"] for o in offers], reverse=True)
+        )
+        offer = next(o for o in offers if o.get("backhaul"))
+        self.assertGreater(offer["backhaul"]["empty_saved"], 0)
+        taken = self.store.start_trip("SHUTTLE", offer["order_ids"], enabled_only=True)
+        self.assertEqual([o["id"] for o in taken["orders"]], offer["order_ids"])
+
+    def test_automatic_dispatch_holds_new_submissions_for_people(self):
+        store = self.store
+        # Isolate a single compatible vehicle and an operator-submitted job.
+        for v in store.vehicles():
+            store.save_vehicle(v["id"], {"automatic": v["id"] == "SHUTTLE"})
+        store.configure(
+            {"sources": {source: source == "manual" for source in store.source_enabled}}
+        )
+        fare = quote(store, TRANSFER)["order"]
+        store.add(dict(fare, id="HUMAN-FIRST", revenue=1000))
+        store.dispatch()
+        self.assertFalse(store.trip_plans())
+        with patch("time.time", return_value=time.time() + 91):
+            store.dispatch()
+        self.assertEqual(store.trip_plans()[0]["route"]["orders"], ["HUMAN-FIRST"])
+
+    def test_existing_trip_keeps_position_after_the_slower_clock_upgrade(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "old.sqlite3"
+            old = Store(path)
+            prepare_demo(old)
+            trip = old.start_trip("SHUTTLE", ["ST-104"])
+            now = time.time()
+            event = next(e for e in trip["route"]["events"] if e.get("movements"))
+            motion = event["movements"][0]
+            elapsed = (motion["start"] + motion["end"]) / 2
+            trip.update(speed=0.05, started=now - elapsed / 0.05)
+            with old.db:
+                old.db.execute("DELETE FROM demo_versions WHERE version='trip-pace-2'")
+                old.db.execute(
+                    "UPDATE trips SET payload=? WHERE id=?", (json.dumps(trip), trip["id"])
+                )
+            old.db.close()
+            with patch("time.time", return_value=now):
+                current = Store(path)
+                updated = current._trip(trip["id"])
+                for key in ("lat", "lon", "elapsed"):
+                    self.assertAlmostEqual(
+                        current.position(trip)[key], current.position(updated)[key], places=6
+                    )
+                self.assertAlmostEqual(updated["speed"], 1 / 30)
+                current.db.close()
+                reopened = Store(path)
+                self.assertEqual(reopened._trip(trip["id"])["started"], updated["started"])
+                reopened.db.close()
 
     def test_directional_road_and_published_stops(self):
         node = ATLAS["places"]["VinnytsiaStation"]

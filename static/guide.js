@@ -4,8 +4,8 @@ export function showGuide(role, tr, dialog) {
       [
         tr('Підготуйте автопарк', 'Set up the fleet'),
         tr(
-          'У блоці «Автопарк» відкрийте реєстрацію. Додайте водія та авто разом або окремо. Укажіть базу, вантажність, місця й оснащення. Для гідроборта введіть його вантажність у кілограмах.',
-          'Open Registration in Fleet. Add a driver and vehicle together or separately. Enter the base, payload, seats and equipment. For a tail lift, enter its rated capacity in kilograms.',
+          'У блоці «Автопарк» відкрийте реєстрацію. Через «Запросити водія» надайте водієві код саме для його профілю. Додайте водія та авто разом або окремо. Укажіть базу, вантажність, місця й оснащення. Для гідроборта введіть його вантажність у кілограмах.',
+          'Open Registration in Fleet. Use Invite driver to issue a code for a specific profile. Add a driver and vehicle together or separately. Enter the base, payload, seats and equipment. For a tail lift, enter its rated capacity in kilograms.',
         ),
       ],
       [
@@ -25,24 +25,38 @@ export function showGuide(role, tr, dialog) {
     ],
     driver: [
       [
-        tr('Виберіть профіль і авто', 'Choose a profile and vehicle'),
+        tr('Увійдіть та підготуйте авто', 'Sign in and choose a vehicle'),
         tr(
-          'Виберіть своє ім’я у списку або відкрийте «Реєстрація». Додайте власне авто чи виберіть незакріплене через «Змінити авто». Для прикладу оберіть Наталію Бондар.',
-          'Choose your name or open Registration. Register your vehicle or claim an unassigned one under Change vehicle. Select Nataliia Bondar to try the demo shuttle.',
+          'Створіть акаунт водія. Якщо диспетчер уже завів ваш профіль, введіть його одноразовий код під час реєстрації. Інакше додайте своє авто або оберіть незакріплене через «Змінити авто».',
+          'Create a driver account. Enter the operator’s one-time invitation during registration to link an existing driver and vehicle. For a new profile, register your vehicle or choose an unassigned one under Change vehicle.',
         ),
       ],
       [
-        tr('Прийміть рейс', 'Accept a trip'),
+        tr('Знайдіть замовлення', 'Find an order'),
         tr(
-          'У блоці «Замовлення клієнтів» знайдіть номер CF-. Перевірте маршрут і прибуток, потім натисніть «Прийняти замовлення» або «Додати до рейсу». Якщо вантаж не підходить, на картці вказано причину. Рекомендовані рейси наведені нижче.',
-          'In Client bookings, find the CF- reference. Review the route and expected profit, then select Accept booking or Add to trip. The card explains when your vehicle or current trip cannot take it. Recommended trips appear below.',
+          'На біржі є заявки клієнтів і диспетчерів. Знайдіть номер або виберіть «Можу прийняти». Сірі картки пояснюють, чому вантаж, строки, джерело чи поточний рейс не дозволяють прийняти заявку. Після прийняття її побачать у рейсі всі три кабінети.',
+          'The order board includes client and operator submissions. Search by reference or choose I can take. Grey cards explain equipment, timing, source and current-trip constraints. Accepting a job updates its status across all three workspaces.',
         ),
       ],
       [
-        tr('Працюйте в дорозі', 'During the trip'),
+        tr('Порівняйте чистий прибуток', 'Compare net profit'),
         tr(
-          'Додавайте рекомендовані попутні зупинки. Кнопка «Затримка» дозволяє повідомити про затор, ремонт чи дощ. Надходження за завершені доставки доступні внизу сторінки.',
-          'Add recommended along-route stops. Use Report delay for a jam, roadworks or rain. Receipts for completed deliveries appear under Equipment and trip conditions.',
+          'Для вільного авто ми віднімаємо пальне, знос, час, дорожні й прикордонні збори та обробку від доходу всього рейсу з поверненням на базу. Найприбутковіші рейси йдуть першими. За рівного прибутку перевагу мають менший порожній пробіг і коротший час.',
+          'For an idle vehicle we subtract fuel, wear, driver time, tolls, border fees and handling from the revenue of the entire round trip. Highest net profit comes first. Ties favour less empty travel, then shorter time.',
+        ),
+      ],
+      [
+        tr('Підберіть оплачуване повернення', 'Find a paying return load'),
+        tr(
+          'Ми порівнюємо той самий рейс із наступним замовленням у напрямку бази та без нього. Позначка «Оплачуване повернення» показує приріст прибутку й зекономлені порожні кілометри з урахуванням під’їзду до завантаження. Натисніть «На карті», а потім «Прийняти рейс», щоб забронювати всі його замовлення разом.',
+          'We compare the same trip with and without a further load towards base. Paid return shows the extra net profit and the empty kilometres saved, including travel to its pickup. Use View on map, then Accept trip to reserve the displayed orders together.',
+        ),
+      ],
+      [
+        tr('Стежте за дорогою', 'Follow the trip'),
+        tr(
+          'Під час рейсу пропозиції відсортовано за додатковим прибутком. Вони зберігають пройдений шлях і строки та обмежують об’їзд. Натисніть машину для швидкості та часу, дорогу для відстані чи напрямку. Через «Затримка» повідомте про затор, ремонт чи дощ.',
+          'During a trip offers rank by additional profit and preserve the travelled path and deadlines within the detour limit. Select the vehicle for speed and time, or the road for distance and direction. Use Report delay for a jam, roadworks or rain.',
         ),
       ],
     ],
@@ -50,8 +64,8 @@ export function showGuide(role, tr, dialog) {
       [
         tr('Виберіть доставку', 'Choose a delivery'),
         tr(
-          'Виберіть приклад або два пункти у формі чи на карті. Укажіть тип перевезення, вантаж або кількість пасажирів, валюту та строки.',
-          'Choose an example or select two stops in the form or on the map. Enter the transport type, load or passenger count, currency and time windows.',
+          'Увійдіть або створіть акаунт клієнта. Виберіть приклад або два пункти у формі чи на карті. Укажіть тип перевезення, вантаж або кількість пасажирів, валюту та строки.',
+          'Sign in or create a client account. Choose an example or select two stops in the form or on the map. Enter the transport type, load or passenger count, currency and time windows.',
         ),
       ],
       [
@@ -64,8 +78,8 @@ export function showGuide(role, tr, dialog) {
       [
         tr('Підтвердьте й відстежуйте', 'Confirm and track'),
         tr(
-          'Розрахуйте вартість та підтвердьте замовлення. У розділі «Мої замовлення» в цьому браузері з’являться номер, призначений водій, час до доставки й демонстраційний платіж.',
-          'Get a quote, then confirm. My bookings in this browser shows the reference, assigned driver, time to delivery and simulated payment.',
+          'Розрахуйте вартість та підтвердьте замовлення. У розділі «Мої замовлення» у вашому акаунті з’являться номер, призначений водій, час до доставки й демонстраційний платіж.',
+          'Get a quote, then confirm. My bookings in your account shows the reference, assigned driver, time to delivery and simulated payment.',
         ),
       ],
     ],

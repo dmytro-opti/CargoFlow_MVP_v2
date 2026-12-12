@@ -11,8 +11,15 @@ from uuid import uuid4
 from currencies import snapshot, to_eur
 from engine import CITIES, G, SIMULATION_VEHICLES, evaluate, optimize, parse, validate_order
 from fleet import DRIVERS, FITTINGS, FLEET, apply_report, fits
+from accounts import Accounts
 import registration
 from geography import location
+
+# Only interactive submissions belong on the driver order board. The source fallback
+# keeps client bookings and manual/text orders created by older deployments visible.
+SUBMITTED = """(json_extract(payload,'$.submitted_by')='operator' OR
+                 json_extract(payload,'$.source') IN ('client','manual','text'))"""
+HUMAN_CLAIM_SECONDS = 90
 
 OUTBOUND_ROADS = [
     (origin, destination, km)
@@ -87,6 +94,14 @@ SEED = [
 ]
 
 
+def submitted_order(order):
+    return order.get("submitted_by") == "operator" or order["source"] in (
+        "client",
+        "manual",
+        "text",
+    )
+
+
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -97,6 +112,7 @@ class Store:
         self.changed = threading.Condition(self.lock)
         self.db = sqlite3.connect(str(path), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        self.db.create_function("casefold", 1, str.casefold, deterministic=True)
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'available');
@@ -111,15 +127,21 @@ class Store:
             CREATE INDEX IF NOT EXISTS orders_by_status ON orders(status);
         """)
         self.revision = self.order_revision = 1
+        self.idle_offers = {}
         self.feed_enabled, self.agents_enabled = True, True
         self.source_enabled = {s["id"]: True for s in SOURCES}
         self.next_batch = time.time() + 5
         self.feed_batches = 0
-        self.speed = 0.25  # 1 real second = 15 simulated minutes
-        self.manual_speed = 0.05
+        self.speed = 0.15  # 9 simulated minutes per real second for fleet agents
+        self.manual_speed = 1 / 30  # 2 simulated minutes per real second on manually started trips
         self.stop_event = threading.Event()
         self.worker = None
         self.traffic = "typical"
+        self.accounts = Accounts(self)
+        self.db.execute(
+            f"CREATE INDEX IF NOT EXISTS submitted_by_status ON orders(status) WHERE {SUBMITTED}"
+        )
+        self._migrate_trip_pace()
         if "driver_id" not in {r["name"] for r in self.db.execute("PRAGMA table_info(payments)")}:
             with self.db:
                 self.db.execute("ALTER TABLE payments ADD COLUMN driver_id TEXT")
@@ -135,6 +157,22 @@ class Store:
             for i, line in enumerate(SEED):
                 self._insert(parse(line), SOURCES[i % 3]["id"], line)
             self.db.commit()
+
+    def _migrate_trip_pace(self):
+        with self.db:
+            if self.db.execute(
+                "SELECT 1 FROM demo_versions WHERE version='trip-pace-2'"
+            ).fetchone():
+                return
+            now = time.time()
+            for trip in self.trip_plans():
+                speed = self.speed if trip["agent"] else self.manual_speed
+                elapsed = max(0, now - trip["started"]) * trip["speed"]
+                trip.update(started=now - elapsed / speed, speed=speed)
+                self.db.execute(
+                    "UPDATE trips SET payload=? WHERE id=?", (json.dumps(trip), trip["id"])
+                )
+            self.db.execute("INSERT INTO demo_versions VALUES ('trip-pace-2')")
 
     def vehicles(self):
         with self.lock:
@@ -165,8 +203,12 @@ class Store:
                 for r in self.db.execute("SELECT id,uk,en FROM registered_drivers ORDER BY rowid")
             }
 
-    def register(self, data):
+    def register(self, data, signed_driver=None):
         request_id = registration.text_field(data.get("request_id"), "registration reference", 100)
+        if signed_driver:
+            if data.get("driver") is not None or not isinstance(data.get("vehicle"), dict):
+                raise ValueError("Register a vehicle for your own driver account")
+            request_id = signed_driver + ":" + request_id
         payload = json.dumps(data, sort_keys=True, ensure_ascii=False)
         with self.lock, self.db:
             old = self.db.execute(
@@ -195,6 +237,8 @@ class Store:
                 if any(registration.plate_key(x["plate"]) == key for x in self.vehicles()):
                     raise ValueError("This number plate is already registered")
                 v["driver"] = driver_id
+                if signed_driver and not any(x["driver"] == signed_driver for x in self.vehicles()):
+                    v["driver"] = signed_driver
                 vehicle_id = v["id"]
                 self.db.execute(
                     "INSERT INTO registered_vehicles VALUES (?,?,?)",
@@ -282,6 +326,7 @@ class Store:
         self.revision += 1
         if orders:
             self.order_revision += 1
+            self.idle_offers.clear()
         self.changed.notify_all()
 
     def _insert(self, order, source, text="", generated=False):
@@ -296,14 +341,16 @@ class Store:
         with self.lock:
             if status is None:
                 rows = self.db.execute(
-                    "SELECT payload,status FROM orders WHERE status != 'archived' ORDER BY rowid DESC"
+                    "SELECT id,payload,status FROM orders WHERE status != 'archived' ORDER BY rowid DESC"
                 )
             else:
                 rows = self.db.execute(
-                    "SELECT payload,status FROM orders WHERE status=? ORDER BY rowid DESC",
+                    "SELECT id,payload,status FROM orders WHERE status=? ORDER BY rowid DESC",
                     (status,),
                 )
-            return [dict(json.loads(row["payload"]), status=row["status"]) for row in rows]
+            return [
+                dict(json.loads(row["payload"]), id=row["id"], status=row["status"]) for row in rows
+            ]
 
     def add(self, order, source="manual", text=""):
         if source not in self.source_enabled:
@@ -319,7 +366,7 @@ class Store:
                     "The exchange has 100 available orders. Resolve some orders first."
                 )
             try:
-                result = self._insert(order, source, text)
+                result = self._insert(dict(order, submitted_by="operator"), source, text)
                 self.db.commit()
             except sqlite3.IntegrityError:
                 self.db.rollback()
@@ -480,7 +527,7 @@ class Store:
             raise ValueError("Trip not found")
         return dict(json.loads(row["payload"]), status=row["status"])
 
-    def start_trip(self, vehicle_id, order_ids, scenario=None, agent=False):
+    def start_trip(self, vehicle_id, order_ids, scenario=None, agent=False, enabled_only=False):
         scenario = scenario or {}
         if (
             not isinstance(order_ids, list)
@@ -498,6 +545,8 @@ class Store:
             if any(i not in by_id for i in order_ids):
                 raise ValueError("An order was already claimed. Refresh the recommendations.")
             seq = [by_id[i] for i in order_ids]
+            if enabled_only and any(not self.source_enabled[o["source"]] for o in seq):
+                raise ValueError("The operator paused this source")
             config = {"traffic": self.traffic} | {
                 k: scenario[k]
                 for k in ("price", "return_base", "toll_factor", "border_factor", "traffic")
@@ -622,6 +671,7 @@ class Store:
         )
         city, loc, driven = vehicle["base"], CITIES[vehicle["base"]], 0
         current, phase, next_city = None, "Handling", city
+        road_speed = 0
         for event in (e for e in route["events"] if "km" in e):
             if elapsed >= event["end"]:
                 driven += event["km"]
@@ -640,6 +690,11 @@ class Store:
                     p = (elapsed - movement["start"]) / (movement["end"] - movement["start"])
                     progress = movement["p0"] + p * (movement["p1"] - movement["p0"])
                     phase = "Driving empty" if event["type"] == "empty" else "On delivery"
+                    road_speed = (
+                        event["km"]
+                        * (movement["p1"] - movement["p0"])
+                        / (movement["end"] - movement["start"])
+                    )
                     break
                 else:
                     break
@@ -664,6 +719,8 @@ class Store:
         return dict(
             id=trip["id"],
             vehicle_id=trip["vehicle_id"],
+            vehicle_name=vehicle["name"],
+            plate=vehicle.get("plate"),
             agent=trip["agent"],
             lat=loc["lat"],
             lon=loc["lon"],
@@ -673,6 +730,9 @@ class Store:
             driven=round(driven, 1),
             phase=phase if elapsed < route["hours"] else "Completed",
             next_city=next_city,
+            from_city=current["from"] if current else city,
+            leg_progress=round(100 * progress) if current else None,
+            road_speed_kmh=0 if active_incident else round(road_speed),
             completed=completed,
             orders=route["orders"],
             current_order=current.get("order_id") if current else None,
@@ -784,7 +844,17 @@ class Store:
                     continue
                 if any(t["vehicle_id"] == vehicle["id"] for t in self.trip_plans()):
                     continue
-                orders = [o for o in self.orders("available") if self.source_enabled[o["source"]]]
+                now = time.time()
+                orders = [
+                    o
+                    for o in self.orders("available")
+                    if self.source_enabled[o["source"]]
+                    and (
+                        not submitted_order(o)
+                        or now - datetime.fromisoformat(o["created_at"]).timestamp()
+                        >= HUMAN_CLAIM_SECONDS
+                    )
+                ]
                 dedicated = [
                     o
                     for o in orders

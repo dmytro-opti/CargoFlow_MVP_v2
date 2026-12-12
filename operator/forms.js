@@ -268,13 +268,13 @@ export function scenarioDialog(sc, onSave) {
     }
   };
 }
-export function roadDialog(e, leg) {
+export function roadDialog(e, leg, focus, reverse) {
   const a = leg?.from || e.a,
     b = leg?.to || e.b,
     road = atlas.roads[a + '|' + b];
   const latlng = road.geometry[Math.floor(road.geometry.length / 2)];
   const url = `https://www.openstreetmap.org/#map=13/${latlng[0]}/${latlng[1]}`;
-  dialog(
+  const d = dialog(
     `${city(a)} → ${city(b)}`,
     `<div class="chips"><span class="chip">${esc(road.refs.slice(0, 3).join(' / ') || tr('Місцева дорога', 'Local road'))}</span> <span class="chip">${fmt(road.km, 2)} ${tr('км', 'km')}</span></div><p>${esc(road.streets.join(' · '))}</p><p class="sub">${tr('Час профілю OSRM', 'OSRM profile time')} ${duration(road.minutes / 60)} · ${tr('знімок карти', 'map snapshot')} ${esc(atlas.retrieved)}</p><a class="text-link" href="${url}" target="_blank" rel="noopener">OpenStreetMap ↗</a><div class="divider"></div><h3>${tr('Умови та кошторис симуляції', 'Simulated conditions and costs')}</h3><span class="chip ${e.delay_minutes ? 'orange' : ''}">${situations[e.incident]} · +${e.delay_minutes} ${tr('хв', 'min')}</span><dl class="data-list">${[
       ['fuel', e.fuel],
@@ -286,8 +286,13 @@ export function roadDialog(e, leg) {
       .map(([k, v]) => `<dt>${costLabels[k]}</dt><dd>${money(v, 2)}</dd>`)
       .join(
         '',
-      )}<dt class="total">${tr('Оцінка для порожнього авто', 'Empty vehicle estimate')} · ${esc(city(e.a))} → ${esc(city(e.b))}</dt><dd class="total">${money(e.cost, 2)}</dd>${leg?.cost !== undefined ? `<dt>${tr('Обраний відрізок рейсу', 'Booked trip segment')}</dt><dd><strong>${money(leg.cost, 2)}</strong></dd>` : ''}</dl>`,
+      )}<dt class="total">${tr('Оцінка для порожнього авто', 'Empty vehicle estimate')} · ${esc(city(e.a))} → ${esc(city(e.b))}</dt><dd class="total">${money(e.cost, 2)}</dd>${leg?.cost !== undefined ? `<dt>${tr('Обраний відрізок рейсу', 'Booked trip segment')}</dt><dd><strong>${money(leg.cost, 2)}</strong></dd>` : ''}</dl><div class="actions"><button type="button" id="focus-road" class="btn light sm">${tr('Наблизити дорогу', 'Zoom to road')}</button><button type="button" id="reverse-road" class="btn light sm">${tr('Зворотний напрямок', 'Reverse direction')}</button></div>`,
   );
+  $('focus-road').onclick = () => {
+    d.close();
+    focus();
+  };
+  $('reverse-road').onclick = reverse;
 }
 export function routeDialog(r, result) {
   if (!r) return;
