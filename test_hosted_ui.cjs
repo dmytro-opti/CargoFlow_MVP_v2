@@ -10,6 +10,7 @@ const path = require('node:path');
 const readline = require('node:readline');
 const { chromium, webkit, devices } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const engine = process.env.CARGOFLOW_BROWSER === 'webkit' ? 'webkit' : 'chromium';
+const presentation = process.env.CARGOFLOW_PRESENTATION === '1';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let processUnderTest, browser, temp;
 async function test() {
@@ -42,7 +43,7 @@ async function test() {
   const base = 'http://127.0.0.1:' + port;
   assert.equal((await fetch(base + '/healthz')).status, 200);
   assert.equal((await fetch(base + '/driver/api/driver')).status, 401);
-  assert.equal((await fetch(base + '/operator/api/vehicles')).status, 401);
+  assert.equal((await fetch(base + '/operator/api/vehicles')).status, presentation ? 200 : 401);
   assert.equal((await fetch(base + '/')).url, base + '/client/');
   browser = await (engine === 'webkit' ? webkit : chromium).launch();
   const phone = {
@@ -58,6 +59,15 @@ async function test() {
   const courier = await browser.newContext(phone);
   for (const ctx of [staff, customer, courier])
     await ctx.route('https://tile.openstreetmap.org/**', (r) => r.abort());
+  if (presentation) {
+    const guest = await customer.newPage();
+    await guest.goto(base + '/operator/?lang=en', { waitUntil: 'domcontentloaded' });
+    await guest.locator('#app:not([aria-busy]) #order-rows tr').first().waitFor();
+    await guest.getByRole('link', { name: 'Staff sign-in' }).waitFor();
+    assert.ok(await guest.locator('#feed').isDisabled());
+    assert.ok(await guest.locator('#invite-driver').isHidden());
+    await guest.close();
+  }
   const [driver, op, client] = await Promise.all([
     courier.newPage(),
     staff.newPage(),
@@ -69,7 +79,8 @@ async function test() {
   if (engine === 'chromium') await op.route('**/operator/api/events', (route) => route.abort());
   for (const [role, p] of Object.entries(pages)) {
     p.on('pageerror', (e) => errors.push(role + ' ' + e.message));
-    await p.goto(base + '/' + role + '/?lang=en', { waitUntil: 'domcontentloaded' });
+    const staffLogin = presentation && role === 'operator' ? '&staff=1' : '';
+    await p.goto(base + '/' + role + '/?lang=en' + staffLogin, { waitUntil: 'domcontentloaded' });
     await p.locator('#app:not([aria-busy]) h1').waitFor();
     if (role !== 'operator') {
       await p.setViewportSize({ width: 320, height: 680 });

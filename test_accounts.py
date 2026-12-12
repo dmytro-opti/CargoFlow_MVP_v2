@@ -68,6 +68,25 @@ class AccountTests(unittest.TestCase):
         self.assertTrue(morsel["httponly"])
         return data["account"], {"Cookie": morsel.key + "=" + morsel.value}
 
+    def test_passwordless_presentation_and_staff_access(self):
+        self.server.presentation = True
+        context, _ = self.request("/operator/api/context")
+        self.assertTrue(context["presentation"])
+        self.request("/operator/api/bootstrap")
+        self.request("/operator/api/optimize", {"vehicle_ids": ["VAN"], "order_ids": []})
+        self.request("/operator/?staff=1", status=401)
+        self.request("/operator/api/settings", {"agents": False}, status=401)
+        self.assertTrue(self.store.agents_enabled)
+        self.request("/operator/api/fleet/invite", {"driver": "nataliia"}, status=401)
+        staff, _ = self.request("/operator/api/context", headers=self.operator)
+        self.assertFalse(staff["presentation"])
+        self.request("/operator/api/settings", {"agents": False}, self.operator)
+        self.assertFalse(self.store.agents_enabled)
+        self.request("/client/api/client", status=401)
+        self.request("/driver/api/driver", status=401)
+        self.server.staff_token = b""
+        self.request("/operator/api/settings", {"agents": True}, status=403)
+
     def test_role_credentials_rotation_and_driver_binding(self):
         self.request("/operator/api/state", status=401)
         self.request("/driver/api/driver", headers=self.operator, status=401)

@@ -204,6 +204,9 @@ class Handler(SimpleHTTPRequestHandler):
                         ports=self.server.ports,
                         drivers=store.drivers() if self.workspace == "operator" else {},
                         hosted=self.server.role == "hosted",
+                        presentation=getattr(self, "presentation", False),
+                        staff_login=self.workspace == "operator"
+                        and bool(getattr(self.server, "staff_token", None)),
                         examples=workspaces.EXAMPLES,
                         fx=currencies.snapshot(),
                     )

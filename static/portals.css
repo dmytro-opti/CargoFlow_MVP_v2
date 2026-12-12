@@ -65,7 +65,8 @@ textarea:focus-visible {
   outline: 2px solid #e04805;
   outline-offset: 3px;
 }
-[hidden] {
+[hidden],
+body[data-presentation] [data-staff-only] {
   display: none !important;
 }
 .visually-hidden {

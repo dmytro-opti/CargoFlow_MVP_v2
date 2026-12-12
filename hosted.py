@@ -7,7 +7,7 @@ import signal
 import threading
 from contextlib import ExitStack
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from server import Handler, Server
 from store import Store
@@ -17,9 +17,34 @@ ROLES = ("operator", "driver", "client")
 
 
 class HostedHandler(Handler):
+    def allow_operator(self, path, query):
+        token = self.server.staff_token
+        if token and hmac.compare_digest(self.headers.get("Authorization", "").encode(), token):
+            return True
+        if getattr(self.server, "presentation", False):
+            staff_login = not path and parse_qs(query).get("staff") == ["1"]
+            if not staff_login and (
+                self.command in ("GET", "HEAD")
+                or (self.command == "POST" and path == "api/optimize")
+            ):
+                self.presentation = True
+                return True
+        elif not token:
+            return True
+        self.send_response(401 if token else 403)
+        if token:
+            self.send_header("WWW-Authenticate", 'Basic realm="CargoFlow staff", charset="UTF-8"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        return False
+
     def parse_request(self):
         if not super().parse_request():
             return False
+        self.presentation = False
         url = urlsplit(self.path)
         prefix, separator, rest = url.path.lstrip("/").partition("/")
         self.request_role = prefix if prefix in ROLES else "client"
@@ -38,19 +63,8 @@ class HostedHandler(Handler):
             self.send_json({"status": "ok" if healthy else "starting"}, 200 if healthy else 503)
             return False
         if prefix in ROLES:
-            if prefix == "operator" and self.server.staff_token:
-                supplied = self.headers.get("Authorization", "").encode()
-                if not hmac.compare_digest(supplied, self.server.staff_token):
-                    self.send_response(401)
-                    self.send_header(
-                        "WWW-Authenticate", 'Basic realm="CargoFlow staff", charset="UTF-8"'
-                    )
-                    self.send_header("Cache-Control", "no-store")
-                    self.send_header("Content-Length", "0")
-                    self.send_header("Connection", "close")
-                    self.end_headers()
-                    self.close_connection = True
-                    return False
+            if prefix == "operator" and not self.allow_operator(rest, url.query):
+                return False
             self.path = urlunsplit(("", "", "/" + rest, url.query, ""))
         return True
 
@@ -75,6 +89,7 @@ def main():
         server.staff_token = (
             b"Basic " + base64.b64encode(("dispatch:" + password).encode()) if password else b""
         )
+        server.presentation = os.environ.get("CARGOFLOW_PRESENTATION") == "1"
         server.secure_cookie = os.environ.get("RENDER", "").lower() == "true" or bool(
             os.environ.get("RAILWAY_ENVIRONMENT_ID")
         )

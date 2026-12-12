@@ -71,6 +71,8 @@ PORT=8105 CARGOFLOW_HOST=127.0.0.1 CARGOFLOW_DB=/tmp/cargoflow-hosted.sqlite3 py
 
 Open [the hosted-mode client](http://localhost:8105/client/), [operator](http://localhost:8105/operator/) or [driver](http://localhost:8105/driver/). Set `CARGOFLOW_STAFF_PASSWORD` in the environment to exercise the staff sign-in locally. Render supplies this secret through the Blueprint.
 
+For a presentation, set `CARGOFLOW_PRESENTATION=1` on the service and share `/operator/`. Visitors can follow the live fleet, filter highlighted orders and compare route costs. Staff can select **Staff sign-in** to manage dispatch with the existing password. Set `CARGOFLOW_PRESENTATION=0` and restart the service after the presentation to require that password on entry again.
+
 ## Безкоштовний хостинг · Free hosting
 
 Run one instance of `python3 hosted.py` for all three workspaces. Set a random `CARGOFLOW_STAFF_PASSWORD` in the host's secret settings or a private service environment file before sharing the HTTPS address. Judges can create a client or driver account directly on the corresponding workspace. Operators sign in to `/operator/` as `dispatch`. A healthy `/healthz` returns `{"status":"ok"}` once the database and simulation worker are ready.
