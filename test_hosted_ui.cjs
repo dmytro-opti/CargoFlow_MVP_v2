@@ -142,7 +142,12 @@ async function test() {
   const orderId = await booked.getAttribute('data-booking');
   const exchangeRow = (id) => op.locator('#order-rows tr').filter({ hasText: id });
   await exchangeRow(orderId).getByText('Awaiting driver').waitFor({ timeout: 20000 });
-  const claim = driver.locator(`[data-client-id="${orderId}"] [data-claim]`);
+  await exchangeRow(orderId).getByText('Client booking', { exact: true }).waitFor();
+  const clientCard = driver.locator(`[data-client-id="${orderId}"]`);
+  await clientCard.getByText('Client booking', { exact: true }).waitFor();
+  const background = (el) => getComputedStyle(el).backgroundColor;
+  const clientTint = await clientCard.evaluate(background);
+  const claim = clientCard.locator('[data-claim]');
   await claim.waitFor({ timeout: 15000 });
   await claim.tap();
   await client
@@ -176,6 +181,17 @@ async function test() {
   await driver.selectOption('#booking-filter', 'eligible');
   const returnCard = driver.locator(`[data-client-id="${returnId}"]`);
   await returnCard.getByText('Operator order').waitFor();
+  await exchangeRow(returnId).getByText('Operator order', { exact: true }).waitFor();
+  const firstRows = op.locator('#order-rows tr');
+  assert.equal(await firstRows.nth(0).locator('strong').innerText(), returnId);
+  assert.equal(await firstRows.nth(1).locator('strong').innerText(), orderId);
+  assert.equal(await firstRows.nth(2).locator('.order-origin').count(), 0);
+  const rowColors = await firstRows.evaluateAll((rows) =>
+    rows.slice(0, 3).map((row) => getComputedStyle(row).backgroundColor),
+  );
+  assert.equal(new Set(rowColors).size, 3);
+  assert.equal(rowColors[0], await returnCard.evaluate(background));
+  assert.equal(rowColors[1], clientTint);
   await returnCard.getByRole('button', { name: 'Add to trip' }).tap();
   await driver.locator('#current').getByText(new RegExp(returnId)).waitFor();
   await exchangeRow(returnId).getByText('In transit').waitFor({ timeout: 20000 });
@@ -207,6 +223,7 @@ async function test() {
   await driver.locator('#booking-search').fill(exportId.toLowerCase());
   const exportCard = driver.locator(`[data-client-id="${exportId}"]`);
   await exportCard.getByText('In transit').waitFor();
+  await exportCard.getByText('Client booking', { exact: true }).waitFor();
   assert.equal(await exportCard.locator('[data-claim]').count(), 0);
   for (const [role, p] of Object.entries(pages)) {
     for (const [width, height] of [

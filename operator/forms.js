@@ -152,9 +152,9 @@ export function newOrder(onSave) {
     for (const k of ['kg', 'm3', 'passengers', 'amount', 'early', 'late', 'due', 'service_hours'])
       o[k] = Number(o[k] || 0);
     try {
-      await api('/api/orders', { order: o, source, text });
+      const saved = await api('/api/orders', { order: o, source, text });
       d.close();
-      notify(tr('Замовлення додано.', 'Order added.'));
+      notify(tr('На біржі водіїв', 'Posted to the driver order board') + ' · ' + saved.id);
       await onSave();
     } catch (e) {
       $('op-form-error').textContent = e.message;

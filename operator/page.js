@@ -20,6 +20,8 @@ import {
   money,
   notify,
   option,
+  orderOrigin,
+  orderOriginBadge,
   orderType,
   phases,
   runAction,
@@ -268,15 +270,24 @@ function renderOrders() {
       (status === 'all' || status === o.status) &&
       `${o.id} ${city(o.a)} ${city(o.b)} ${o.a} ${o.b}`.toLocaleLowerCase().includes(query),
   );
-  const openBooking = (o) => o.source === 'client' && o.status !== 'completed';
-  rows.sort((a, b) => Number(openBooking(b)) - Number(openBooking(a)));
+  const activeSubmission = (o) => o.status !== 'completed' && Boolean(orderOrigin(o));
+  rows.sort((a, b) => Number(activeSubmission(b)) - Number(activeSubmission(a)));
   $('order-rows').innerHTML =
     rows
       .slice(0, take)
-      .map(
-        (o) =>
-          `<tr><td><strong>${esc(o.id)}</strong><small>${sources[o.source] || esc(o.source)}${o.offered_vehicle ? ' · ' + esc(o.offered_vehicle) : ''}</small></td><td>${esc(city(o.a))} → ${esc(city(o.b))}<small>${tr('Доставити до', 'Due by')} ${duration(o.due)}</small></td><td>${orderType(o)}<small>${load(o)}</small></td><td>${money(o.revenue)}<small>${fmt(o.amount, 2)} ${esc(o.currency)}</small></td><td><span class="status ${o.status}">${statuses[o.status]}</span></td><td>${o.status === 'available' && o.source === 'client' ? `<button class="btn light sm" data-booking-assign="${esc(o.id)}">${tr('Призначити авто', 'Assign vehicle')}</button>` : o.status === 'available' ? `<button class="icon-btn" data-assign="${esc(o.id)}" ${compatible(o) ? '' : 'disabled title="' + tr('Потрібні інше авто, оснащення або місткість', 'Requires a different vehicle, fitting or capacity') + '"'} aria-label="${tr('Призначити', 'Assign')} ${esc(o.id)}">${icon(trip() ? 'plus' : 'arrow', 14)}</button>` : ''}</td></tr>`,
-      )
+      .map((o) => {
+        const origin = orderOrigin(o);
+        const source =
+          origin === 'client' && o.source === 'client' ? '' : sources[o.source] || esc(o.source);
+        const detail = [source, esc(o.offered_vehicle)].filter(Boolean).join(' · ');
+        return `<tr${origin ? ` data-origin="${origin}"` : ''}>
+          <td><div class="order-ref"><strong>${esc(o.id)}</strong>${orderOriginBadge(origin)}</div>${detail ? `<small>${detail}</small>` : ''}</td>
+          <td>${esc(city(o.a))} → ${esc(city(o.b))}<small>${tr('Доставити до', 'Due by')} ${duration(o.due)}</small></td>
+          <td>${orderType(o)}<small>${load(o)}</small></td>
+          <td>${money(o.revenue)}<small>${fmt(o.amount, 2)} ${esc(o.currency)}</small></td>
+          <td><span class="status ${o.status}">${statuses[o.status]}</span></td>
+          <td>${o.status === 'available' && o.source === 'client' ? `<button class="btn light sm" data-booking-assign="${esc(o.id)}">${tr('Призначити авто', 'Assign vehicle')}</button>` : o.status === 'available' ? `<button class="icon-btn" data-assign="${esc(o.id)}" ${compatible(o) ? '' : 'disabled title="' + tr('Потрібні інше авто, оснащення або місткість', 'Requires a different vehicle, fitting or capacity') + '"'} aria-label="${tr('Призначити', 'Assign')} ${esc(o.id)}">${icon(trip() ? 'plus' : 'arrow', 14)}</button>` : ''}</td></tr>`;
+      })
       .join('') ||
     `<tr><td colspan="6" class="empty">${tr('За цими фільтрами замовлень немає.', 'No matching orders.')}</td></tr>`;
   $('order-rows')

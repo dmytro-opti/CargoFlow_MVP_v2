@@ -169,7 +169,7 @@ async function book() {
     $('quote').hidden = true;
     requestId = crypto.randomUUID();
     await refresh();
-    notify(tr('Замовлення передано диспетчеру', 'Booking sent to dispatch') + ' · ' + r.id);
+    notify(tr('На біржі водіїв', 'Posted to the driver order board') + ' · ' + r.id);
     $('tracking').scrollIntoView({ behavior: 'smooth', block: 'center' });
   } catch (e) {
     $('client-error').textContent = e.message;

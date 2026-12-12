@@ -133,11 +133,13 @@ async function test() {
   await op.click('#order-form button[type=submit]');
   await op.locator('#dialog').waitFor({ state: 'hidden' });
   await op.fill('#order-search', 'QA-GLASS');
-  await op.getByText('QA-GLASS', { exact: true }).waitFor();
+  const textOrder = op.locator('#order-rows tr').filter({ hasText: 'QA-GLASS' });
+  await textOrder.getByText('Від диспетчера', { exact: true }).waitFor();
   await op.fill('#order-search', '');
   await driver.selectOption('#booking-filter', 'ineligible');
   const incompatible = driver.locator('[data-client-id="QA-GLASS"]');
   await incompatible.locator('button:disabled').waitFor();
+  await incompatible.getByText('Від диспетчера', { exact: true }).waitFor();
   assert.match(await incompatible.getAttribute('class'), /unavailable/);
   await driver.selectOption('#booking-filter', 'eligible');
   await incompatible.waitFor({ state: 'detached' });

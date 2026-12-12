@@ -20,6 +20,8 @@ import {
   money,
   notify,
   option,
+  orderOrigin,
+  orderOriginBadge,
   orderType,
   phases,
   runAction,
@@ -53,6 +55,11 @@ function offerKey(offer) {
 }
 function routeNames(orders) {
   return orders.map((o) => `${city(o.a)} → ${city(o.b)}`).join(' · ');
+}
+function orderDetails(order, includeLoad = false) {
+  const details = [esc(order.id), orderType(order)];
+  if (includeLoad) details.push(load(order));
+  return `${details.join(' · ')} ${orderOriginBadge(orderOrigin(order))}`;
 }
 function showVehicle() {
   const v = state.vehicle;
@@ -147,7 +154,7 @@ function renderTrip() {
   }
   const next = t.route.events.find((e) => e.type === 'delivered' && !p.completed.includes(e.id));
   $('current').innerHTML =
-    `<div class="between"><span class="chip green">${phases[p.phase] || esc(p.phase)}</span><span class="sub">${fmt(p.progress)}%</span></div><h3 style="margin-top:12px">${tr('Далі', 'Next')} · ${esc(city(p.next_city))}</h3><div class="progress"><i style="width:${p.progress}%"></i></div><div class="route-kpis"><span>${duration(p.remaining)} ${tr('до завершення', 'remaining')}</span><span>${fmt(p.driven, 1)} / ${fmt(t.route.km, 1)} ${tr('км', 'km')}</span></div><ol class="rowlist">${t.orders.map((o) => `<li><div><strong>${esc(city(o.a))} → ${esc(city(o.b))}</strong><div class="sub">${esc(o.id)} · ${orderType(o)} · ${load(o)}</div></div>${p.completed.includes(o.id) ? icon('check', 16) : ''}</li>`).join('')}</ol>${p.incident ? `<p class="callout">${situations[p.incident.kind]} · ${duration(p.incident.end - p.elapsed)} ${tr('очікування', 'wait')}</p>` : ''}${next ? `<p class="hint">${tr('До наступної доставки', 'Next delivery in')} ${duration(Math.max(0, next.end - p.elapsed))}</p>` : ''}`;
+    `<div class="between"><span class="chip green">${phases[p.phase] || esc(p.phase)}</span><span class="sub">${fmt(p.progress)}%</span></div><h3 style="margin-top:12px">${tr('Далі', 'Next')} · ${esc(city(p.next_city))}</h3><div class="progress"><i style="width:${p.progress}%"></i></div><div class="route-kpis"><span>${duration(p.remaining)} ${tr('до завершення', 'remaining')}</span><span>${fmt(p.driven, 1)} / ${fmt(t.route.km, 1)} ${tr('км', 'km')}</span></div><ol class="rowlist">${t.orders.map((o) => `<li><div><strong>${esc(city(o.a))} → ${esc(city(o.b))}</strong><div class="sub">${orderDetails(o, true)}</div></div>${p.completed.includes(o.id) ? icon('check', 16) : ''}</li>`).join('')}</ol>${p.incident ? `<p class="callout">${situations[p.incident.kind]} · ${duration(p.incident.end - p.elapsed)} ${tr('очікування', 'wait')}</p>` : ''}${next ? `<p class="hint">${tr('До наступної доставки', 'Next delivery in')} ${duration(Math.max(0, next.end - p.elapsed))}</p>` : ''}`;
 }
 function renderBookings(force = false) {
   const page = state.bookings;
@@ -179,9 +186,10 @@ function renderBookings(force = false) {
       .map((entry) => {
         const o = entry.order;
         const driver = entry.driver_name?.[lang];
-        return `<article class="route-card order-card ${entry.reason ? 'unavailable' : ''}" data-client-id="${esc(o.id)}">
+        const origin = orderOrigin(o);
+        return `<article class="route-card order-card ${entry.reason ? 'unavailable' : ''}" data-client-id="${esc(o.id)}" data-origin="${origin}">
       <div class="between"><strong>${esc(o.id)}</strong><span class="status ${esc(entry.status)}">${statuses[entry.status]}</span></div>
-      <span class="order-origin">${o.submitted_by === 'operator' || o.source !== 'client' ? tr('Від диспетчера', 'Operator order') : tr('Від клієнта', 'Client booking')}</span>
+      ${orderOriginBadge(origin)}
       <h4>${esc(city(o.a))} → ${esc(city(o.b))}</h4>
       <p class="sub">${orderType(o)} · ${load(o)} · ${amount(o.amount, o.currency, 2)}</p>
       ${driver ? `<p class="sub">${tr('Водій', 'Driver')} · ${esc(driver)}</p>` : ''}
@@ -242,7 +250,7 @@ function renderOffers() {
     offers
       .map((r, i) => {
         const o = t ? r.order : r.stops[0];
-        return `<article class="route-card ${preview === i ? 'selected' : ''}"><div class="between"><span class="chip">${t ? tr('Додаткова зупинка', 'Extra stop') : r.stops.length + ' ' + tr('замовл.', 'orders')}</span><b class="positive">+${money(r.profit, 2)}</b></div><h4>${esc(t ? city(o.a) + ' → ' + city(o.b) : routeNames(r.stops))}</h4><p class="sub">${t ? esc(o.id) + ' · ' + orderType(o) + ' · ' + load(o) : r.stops.map((o) => esc(o.id) + ' · ' + orderType(o)).join(' / ')}</p><div class="route-kpis"><span>${t ? 'Δ ' : ''}${fmt(r.km, 1)} ${tr('км', 'km')}</span><span>${t ? 'Δ ' : ''}${duration(r.hours)}</span>${t ? `<span>${tr('Після', 'After')} ${esc(city(r.after))}</span>` : ''}</div>${backhaulNote(r.backhaul)}<div class="actions"><button class="btn light sm" data-preview="${i}">${tr('На карті', 'View on map')}</button><button class="btn primary sm" data-take="${i}">${t ? tr('Додати зупинку', 'Add stop') : tr('Прийняти рейс', 'Accept trip')} ${icon('arrow', 13)}</button></div></article>`;
+        return `<article class="route-card ${preview === i ? 'selected' : ''}"><div class="between"><span class="chip">${t ? tr('Додаткова зупинка', 'Extra stop') : r.stops.length + ' ' + tr('замовл.', 'orders')}</span><b class="positive">+${money(r.profit, 2)}</b></div><h4>${esc(t ? city(o.a) + ' → ' + city(o.b) : routeNames(r.stops))}</h4><p class="sub">${t ? orderDetails(o, true) : r.stops.map((stop) => orderDetails(stop)).join(' / ')}</p><div class="route-kpis"><span>${t ? 'Δ ' : ''}${fmt(r.km, 1)} ${tr('км', 'km')}</span><span>${t ? 'Δ ' : ''}${duration(r.hours)}</span>${t ? `<span>${tr('Після', 'After')} ${esc(city(r.after))}</span>` : ''}</div>${backhaulNote(r.backhaul)}<div class="actions"><button class="btn light sm" data-preview="${i}">${tr('На карті', 'View on map')}</button><button class="btn primary sm" data-take="${i}">${t ? tr('Додати зупинку', 'Add stop') : tr('Прийняти рейс', 'Accept trip')} ${icon('arrow', 13)}</button></div></article>`;
       })
       .join('') ||
     `<p class="empty">${t ? tr('Зараз немає прибуткової зупинки поруч, яка вкладається у строки. Перевіримо нові замовлення автоматично.', 'No nearby profitable stop currently fits the deadlines. New orders will be checked automatically.') : tr('Сумісних замовлень поки немає.', 'No compatible orders available yet.')}</p>`;
@@ -365,8 +373,8 @@ async function loop() {
 async function init() {
   await boot('driver', [
     ['shift', tr('Моя зміна', 'My shift')],
-    ['choices', tr('Рекомендації', 'Offers')],
     ['order-board', tr('Замовлення', 'Orders')],
+    ['choices', tr('Рекомендації', 'Offers')],
   ]);
   const account = await requireAccount('driver');
   if (!account) return;
@@ -380,7 +388,7 @@ async function init() {
         'Your vehicle, trip and along-route orders.',
       ),
     ) +
-    `<section class="role-banner" id="shift"><div class="driver-identity"><small>${tr('Водій', 'Signed-in driver')}</small><strong id="driver-name">${esc(account.name)}</strong></div><div id="driver-data"></div><button id="driver-register" class="text-btn">${tr('Додати авто', 'Register vehicle')}</button><button id="change-car" class="btn light sm">${tr('Змінити авто', 'Change vehicle')}</button><div class="right"><span class="dot"></span><span id="connection" class="sub"></span></div></section><div class="layout"><section class="map-panel panel" id="driver-map"><div class="panel-head"><h3>${tr('Маршрут і зупинки', 'Route and stops')}</h3><button id="follow" class="text-btn">${icon('target', 14)} ${tr('Моє авто', 'My vehicle')}</button></div><div class="cf-map" id="map"></div><div class="map-foot"><span><i class="legend"></i>${tr('Замовлення', 'Delivery')}</span><span><i class="legend empty-road"></i>${tr('Порожній перегін', 'Empty travel')}</span></div></section><aside class="panel"><div class="panel-head"><h3 id="trip-heading"></h3><button class="text-btn" id="report-open">${tr('Затримка', 'Report delay')}</button></div><div class="padded" id="current"></div></aside></div><section id="choices"><div class="section-head"><div><h2 id="offers-title"></h2><p class="sub" id="offers-note"></p></div><a class="text-btn" href="${workspacePath('/technical')}?lang=${lang}#backhaul">${tr('Як рахуємо прибуток', 'How profit is ranked')} ↗</a></div><div id="offers" class="offer-grid"></div></section>
+    `<section class="role-banner" id="shift"><div class="driver-identity"><small>${tr('Водій', 'Signed-in driver')}</small><strong id="driver-name">${esc(account.name)}</strong></div><div id="driver-data"></div><button id="driver-register" class="text-btn">${tr('Додати авто', 'Register vehicle')}</button><button id="change-car" class="btn light sm">${tr('Змінити авто', 'Change vehicle')}</button><div class="right"><span class="dot"></span><span id="connection" class="sub"></span></div></section><div class="layout"><section class="map-panel panel" id="driver-map"><div class="panel-head"><h3>${tr('Маршрут і зупинки', 'Route and stops')}</h3><button id="follow" class="text-btn">${icon('target', 14)} ${tr('Моє авто', 'My vehicle')}</button></div><div class="cf-map" id="map"></div><div class="map-foot"><span><i class="legend"></i>${tr('Замовлення', 'Delivery')}</span><span><i class="legend empty-road"></i>${tr('Порожній перегін', 'Empty travel')}</span></div></section><aside class="panel"><div class="panel-head"><h3 id="trip-heading"></h3><button class="text-btn" id="report-open">${tr('Затримка', 'Report delay')}</button></div><div class="padded" id="current"></div></aside></div>
     <section id="order-board" class="order-board"><div class="section-head"><div><h2>${tr('Біржа замовлень', 'Order board')}</h2><p class="sub">${tr('Заявки клієнтів і диспетчерів. Спочатку доступні вам, за прибутком.', 'Client and operator orders. Available matches appear first, ranked by net profit.')}</p></div></div>
     <div class="board-controls"><label class="field">${tr('Доступність', 'Eligibility')}<select id="booking-filter" class="control">${[
       ['all', tr('Усі замовлення', 'All orders')],
@@ -392,7 +400,9 @@ async function init() {
       .join(
         '',
       )}</select></label><label class="field">${tr('Номер замовлення', 'Order reference')}<input class="control" id="booking-search" type="search" maxlength="48" placeholder="${tr('Наприклад, CF-…', 'For example, CF-…')}"></label></div>
-    <div class="offer-grid" id="client-booking-list"></div><div class="actions"><button id="bookings-prev" class="text-btn" hidden>${tr('Назад', 'Previous')}</button><button id="bookings-next" class="text-btn" hidden>${tr('Далі', 'Next')}</button></div></section><details class="panel padded" style="margin-top:16px"><summary>${tr('Оснащення та умови рейсу', 'Equipment and trip conditions')}</summary><p id="equipment"></p><strong>${tr('Надходження за мої доставки', 'Payments for my deliveries')}</strong><p id="receipts"></p><p class="hint">${tr('Треки й затори симулюються. Ціни та надходження демонстраційні.', 'Tracks, traffic and payments are simulated.')}</p></details>`;
+    <div class="offer-grid" id="client-booking-list"></div><div class="actions"><button id="bookings-prev" class="text-btn" hidden>${tr('Назад', 'Previous')}</button><button id="bookings-next" class="text-btn" hidden>${tr('Далі', 'Next')}</button></div></section>
+    <section id="choices"><div class="section-head"><div><h2 id="offers-title"></h2><p class="sub" id="offers-note"></p></div><a class="text-btn" href="${workspacePath('/technical')}?lang=${lang}#backhaul">${tr('Як рахуємо прибуток', 'How profit is ranked')} ↗</a></div><div id="offers" class="offer-grid"></div></section>
+    <details class="panel padded" style="margin-top:16px"><summary>${tr('Оснащення та умови рейсу', 'Equipment and trip conditions')}</summary><p id="equipment"></p><strong>${tr('Надходження за мої доставки', 'Payments for my deliveries')}</strong><p id="receipts"></p><p class="hint">${tr('Треки й затори симулюються. Ціни та надходження демонстраційні.', 'Tracks, traffic and payments are simulated.')}</p></details>`;
   map = new DispatchMap('map', { compact: true });
   $('client-booking-list').onclick = (e) => {
     const b = e.target.closest('[data-claim]');

@@ -626,7 +626,7 @@ def book(store, owner, data):
             return {"id": prior[0]}
         q = quote(store, data)
         o = q["order"]
-        o["id"] = "CF-" + uuid4().hex[:8].upper()
+        o.update(id="CF-" + uuid4().hex[:8].upper(), submitted_by="client")
         if data.get("accepted_amount") != o["amount"]:
             raise ValueError("Please review the updated fare")
         count = store.db.execute("SELECT COUNT(*) FROM orders WHERE status='available'").fetchone()[

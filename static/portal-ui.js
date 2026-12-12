@@ -62,6 +62,21 @@ export const sources = {
   manual: tr('Вручну', 'Manual orders'),
   client: tr('Кабінет клієнта', 'Client bookings'),
 };
+export function orderOrigin(order) {
+  if (order.submitted_by === 'client' || order.submitted_by === 'operator')
+    return order.submitted_by;
+  // Older bookings and manual or reviewed text orders only recorded the intake source.
+  if (order.source === 'client') return 'client';
+  return order.source === 'manual' || order.source === 'text' ? 'operator' : '';
+}
+export function orderOriginBadge(origin) {
+  if (!origin) return '';
+  const label =
+    origin === 'client'
+      ? tr('Від клієнта', 'Client booking')
+      : tr('Від диспетчера', 'Operator order');
+  return `<span class="order-origin" data-origin="${origin}">${label}</span>`;
+}
 export const costLabels = {
   fuel: tr('Пальне', 'Fuel'),
   driver: tr('Час водія', 'Driver time'),
