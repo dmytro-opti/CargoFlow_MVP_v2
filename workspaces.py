@@ -3,12 +3,19 @@
 import json
 import heapq
 import time
-from functools import lru_cache
 from uuid import uuid4
 
 from currencies import SUPPORTED, snapshot, to_eur
-from engine import G, SIMULATION_VEHICLES, evaluate, optimize, route_rank, validate_order
-from fleet import FLEET, apply_report, fits
+from engine import (
+    SIMULATION_VEHICLES,
+    evaluate,
+    optimize,
+    route_rank,
+    shortest_distance,
+    validate_order,
+)
+from fleet import apply_report, can_carry, fits, underfilled
+from freight import cargo_fare, demo_pairs, passenger_fare
 from geography import ATLAS
 from store import SUBMITTED, submitted_order
 
@@ -62,6 +69,7 @@ EXAMPLES = [
 def prepare_demo(store):
     """Add versioned fixtures once, without replacing existing orders, trips or payments."""
     with store.lock:
+        store.prepare_longhaul()
         if store.db.execute("SELECT 1 FROM demo_versions WHERE version='portals-16'").fetchone():
             return
         with store.db:
@@ -88,8 +96,28 @@ def prepare_demo(store):
                     2850,
                     "SHUTTLE",
                 ),
-                ("ST-106", "Vinnytsia", "Yakushyntsi", "electronics", 0, 120, 1.2, 3600, "SHUTTLE"),
-                ("ST-108", "Yakushyntsi", "Lityn", "passengers", 6, 0, 0, 4650, "SHUTTLE"),
+                (
+                    "ST-106",
+                    "Vinnytsia",
+                    "Yakushyntsi",
+                    "electronics",
+                    0,
+                    120,
+                    1.2,
+                    3600,
+                    "SHUTTLE",
+                ),
+                (
+                    "ST-108",
+                    "Yakushyntsi",
+                    "Lityn",
+                    "passengers",
+                    6,
+                    0,
+                    0,
+                    4650,
+                    "SHUTTLE",
+                ),
                 ("GL-207", "Yakushyntsi", "Lityn", "glass", 0, 280, 3, 5950, None),
                 (
                     "EL-304",
@@ -126,63 +154,25 @@ def prepare_demo(store):
                     needs_pallet_jack=i == "GL-207",
                 )
                 store._insert(o, "partners")
-            used_corridors = set()
-            for vehicle in SIMULATION_VEHICLES:
-                vid = vehicle["id"]
-                if vid == "SHUTTLE":
+            for vid, orders in demo_pairs().items():
+                if vid in ("SHUTTLE", "SEMI", "SCANIA"):
                     continue
-                base = vehicle["base"]
-                domestic = [
-                    (dest, km)
-                    for dest, km, *_ in G[base]
-                    if ATLAS["places"][dest]["country"] == "UA"
-                ]
-                # The Lviv truck demonstrates a paid outbound and return leg on the Polish corridor.
-                neighbor = (
-                    "Krakow"
-                    if vid == "TRUCK"
-                    else min(
-                        domestic,
-                        key=lambda edge: (
-                            tuple(sorted((base, edge[0]))) in used_corridors,
-                            abs(edge[1] - 120),
-                        ),
-                    )[0]
-                )
-                used_corridors.add(tuple(sorted((base, neighbor))))
-                for n, (a, b) in enumerate([(base, neighbor), (neighbor, base)], 1):
-                    i = f"TR-{vid}-{n}"
-                    if store.db.execute("SELECT 1 FROM orders WHERE id=?", (i,)).fetchone():
+                currency = "PLN" if vid == "TRUCK" else "UAH"
+                for order in orders:
+                    if store.db.execute(
+                        "SELECT 1 FROM orders WHERE id=?", (order["id"],)
+                    ).fetchone():
                         continue
-                    cfg = FLEET[vid]
-                    passengers = vid in ("TOURNEO", "COASTER")
-                    count = min(cfg["seats"], 10) if passengers else 0
-                    goods = (
-                        "passengers"
-                        if passengers
-                        else ("glass" if "glass" in cfg["goods"] else "electronics")
+                    amount = round(order["amount"] * snapshot()["rates"][currency], 2)
+                    store._insert(
+                        dict(
+                            order,
+                            amount=amount,
+                            currency=currency,
+                            revenue=to_eur(amount, currency),
+                        ),
+                        "partners",
                     )
-                    kg = 0 if passengers else round(vehicle["kg"] * 0.45)
-                    vol = 0 if passengers else round(vehicle["m3"] * 0.4, 2)
-                    amount, currency = (3200, "PLN") if vid == "TRUCK" else (16500, "UAH")
-                    o = dict(
-                        id=i,
-                        a=a,
-                        b=b,
-                        goods=goods,
-                        passengers=count,
-                        kind="passenger" if passengers else "cargo",
-                        kg=kg,
-                        m3=vol,
-                        amount=amount,
-                        currency=currency,
-                        revenue=to_eur(amount, currency),
-                        early=0,
-                        late=140,
-                        due=190,
-                        offered_vehicle=vid,
-                    )
-                    store._insert(o, "partners")
             store.db.execute("INSERT INTO demo_versions VALUES ('portals-16')")
         store._notify(True)
 
@@ -388,7 +378,12 @@ def insertion_options(store, trip, candidates, only_slot=None):
 def driver_bookings(store, state, trips, actions, search, page, selection):
     """Rank the whole open board before paging. Fetch only the requested slice of history."""
     size = 6
-    if not 0 <= page <= 2**31 - 1 or selection not in ("all", "eligible", "ineligible", "assigned"):
+    if not 0 <= page <= 2**31 - 1 or selection not in (
+        "all",
+        "eligible",
+        "ineligible",
+        "assigned",
+    ):
         raise ValueError("Invalid order board filter or page")
     # SQLite upper() is ASCII-only. Casefold the small, open pool in Python.
     query = search.strip().casefold()
@@ -411,8 +406,10 @@ def driver_bookings(store, state, trips, actions, search, page, selection):
             item["reason"] = "paused"
         elif not vehicle:
             item["reason"] = "no_vehicle"
-        elif not fits(vehicle, order):
+        elif not can_carry(vehicle, order):
             item["reason"] = "equipment"
+        elif underfilled(vehicle, order):
+            item["reason"] = "underfilled"
         else:
             item["reason"] = "current_trip" if state["trip"] else "route"
         items.append(item)
@@ -434,7 +431,10 @@ def driver_bookings(store, state, trips, actions, search, page, selection):
             driver = row["driver_id"] or assigned.get(order["id"])
             result.append(
                 dict(
-                    order=order, status=row["status"], driver=driver, driver_name=names.get(driver)
+                    order=order,
+                    status=row["status"],
+                    driver=driver,
+                    driver_name=names.get(driver),
                 )
             )
     return dict(items=result[:size], page=page, has_more=len(result) > size, filter=selection)
@@ -542,23 +542,6 @@ def report_incident(store, trip_id, kind, minutes, driver=None):
         return report
 
 
-@lru_cache(maxsize=1024)
-def shortest_distance(origin, destination):
-    queue = [(0, origin, ())]
-    visited = set()
-    while queue:
-        km, city, segments = heapq.heappop(queue)
-        if city == destination:
-            return km, segments
-        if city in visited:
-            continue
-        visited.add(city)
-        for dest, d, *_ in G[city]:
-            if dest not in visited:
-                heapq.heappush(queue, (km + d, dest, segments + ((city, dest),)))
-    raise ValueError("No road connects these stops")
-
-
 def quote_legs(segments, kind):
     return [{"from": a, "to": b, "type": kind} for a, b in segments]
 
@@ -594,12 +577,11 @@ def quote(store, data):
     # Customer distance is the minimum-distance path among the curated OSM corridors.
     km, segments = shortest_distance(order["a"], order["b"])
     if typ == "passenger":
-        eur = 46 + km * (0.42 + 0.18 * order["passengers"])
+        eur = passenger_fare(km, order["passengers"])
     elif typ == "service":
         eur = 35 + 0.60 * km + 14 * order["service_hours"]
     else:
-        factor = {"glass": 1.35, "electronics": 1.20, "general": 1}[order["goods"]]
-        eur = 40 + factor * km * (0.68 + 0.00008 * order["kg"] + 0.006 * order["m3"])
+        eur = cargo_fare(km, order["kg"], order["m3"], order["goods"])
     rates = snapshot()
     amount = round(eur * rates["rates"][curr], 2)
     order.update(amount=amount, currency=curr, revenue=to_eur(amount, curr, rates["rates"]))
@@ -620,7 +602,8 @@ def book(store, owner, data):
         raise ValueError("Missing booking reference")
     with store.lock:
         prior = store.db.execute(
-            "SELECT order_id FROM client_orders WHERE owner=? AND request_id=?", (owner, request_id)
+            "SELECT order_id FROM client_orders WHERE owner=? AND request_id=?",
+            (owner, request_id),
         ).fetchone()
         if prior:
             return {"id": prior[0]}
@@ -629,10 +612,7 @@ def book(store, owner, data):
         o.update(id="CF-" + uuid4().hex[:8].upper(), submitted_by="client")
         if data.get("accepted_amount") != o["amount"]:
             raise ValueError("Please review the updated fare")
-        count = store.db.execute("SELECT COUNT(*) FROM orders WHERE status='available'").fetchone()[
-            0
-        ]
-        if count >= 100:
+        if store.ordinary_pool_full():
             raise ValueError("The exchange is full. Try again after the next dispatch.")
         with store.db:
             store._insert(o, "client")

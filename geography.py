@@ -30,6 +30,8 @@ CHARGES = {
 }
 # Illustrative incident locations and minutes, never live traffic reports.
 CONDITIONS = {
+    "Kyiv|Lviv": ("roadworks", 22),
+    "Mykolaiv|Odesa": ("congestion", 18),
     "Kyiv|Zhytomyr": ("congestion", 25),
     "Kyiv|Poltava": ("roadworks", 35),
     "Lviv|Vinnytsia": ("rain", 20),

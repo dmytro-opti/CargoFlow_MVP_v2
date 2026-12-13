@@ -26,6 +26,16 @@ async function checkPresentation(base, phone) {
     }),
   );
   assert.equal(new URL(op.url()).pathname, '/operator/');
+  const deck = await guest.newPage();
+  await deck.goto(base + '/presentation/');
+  await deck.locator('#tractor option[value="CAR"]').waitFor({ state: 'attached' });
+  assert.equal(await deck.locator('#tractor option').count(), 16);
+  await deck.selectOption('#tractor', 'CAR');
+  await deck.locator('#fare-example').filter({ hasText: 'TR-CAR-1' }).waitFor();
+  await deck.selectOption('#tractor', 'SHUTTLE');
+  await deck.locator('#fare-formula').filter({ hasText: '0,18 × n' }).waitFor();
+  assert.equal(await deck.locator('.codes img').count(), 3);
+  await deck.close();
   const settings = await op.request.post(base + '/operator/api/settings', {
     data: { feed: false, agents: false },
   });

@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#171717" />
+    <meta
+      name="description"
+      content="Як CargoFlow підбирає замовлення для 16 автомобілів різних класів та рахує прибуток рейсу. Інтерактивна презентація українською."
+    />
+    <title>Економіка вантажного рейсу · CargoFlow</title>
+    <link rel="icon" href="/static/assets/favicon.svg" />
+    <link rel="preload" href="/static/assets/manrope.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="stylesheet" href="/presentation/style.css" />
+    <script type="module" src="/presentation/page.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Перейти до презентації</a>
+    <header class="mast">
+      <div class="wrap mast-inner">
+        <a class="brand" href="#main" aria-label="CargoFlow, на початок"
+          ><i aria-hidden="true"></i>CargoFlow</a
+        >
+        <nav aria-label="Розділи презентації">
+          <a href="#market">Вантажі</a><a href="#method">Алгоритм</a
+          ><a href="#economics">Розрахунок</a><a href="#access">QR-коди</a>
+        </nav>
+        <a class="service-link" href="https://cargoflowmvpv2-production.up.railway.app/"
+          >До сервісу <span aria-hidden="true">↗</span></a
+        >
+      </div>
+    </header>
+    <main id="main">
+      <section class="cover" aria-labelledby="cover-title">
+        <div class="wrap cover-copy">
+          <p class="eyebrow"><span class="rule"></span>Економіка вантажних перевезень</p>
+          <h1 id="cover-title">Який прибуток<br />принесе рейс?</h1>
+          <p class="intro">
+            Від посилки на 10 кг до партії на 20 т. Оберіть машину з парку CargoFlow і порахуйте,
+            скільки принесе оплачена дорога назад.
+          </p>
+          <a class="button primary" href="#economics"
+            >Порахувати рейс <span aria-hidden="true">↘</span></a
+          >
+        </div>
+      </section>
+      <dl class="facts wrap">
+        <div>
+          <dt>Автомобілів у парку</dt>
+          <dd>16</dd>
+        </div>
+        <div>
+          <dt>Магістральних вантажів</dt>
+          <dd>150</dd>
+        </div>
+        <div>
+          <dt>Плече для фури</dt>
+          <dd>400–1 200 <small>км</small></dd>
+        </div>
+        <div>
+          <dt>Маса партії для фури</dt>
+          <dd>18–20 <small>т</small></dd>
+        </div>
+      </dl>
+      <section class="section wrap" id="market" aria-labelledby="market-title">
+        <div class="spread">
+          <div class="section-intro">
+            <p class="eyebrow"><span class="rule"></span>Біржа вантажів</p>
+            <h2 id="market-title">Якій машині дістанеться вантаж?</h2>
+            <p>
+              Посилку на 10 кг може взяти мале авто, палетну партію — фургон або вантажівка, групу
+              пасажирів — мікроавтобус. Для окремого рейсу тягача CargoFlow вимагає щонайменше 60%
+              заповнення за масою або об’ємом. Легкий, але об’ємний вантаж також може зайняти
+              напівпричіп.
+            </p>
+            <a
+              class="text-link"
+              href="https://cargoflowmvpv2-production.up.railway.app/operator/?market=ftl#orders"
+              >Відкрити магістральні вантажі <span aria-hidden="true">↗</span></a
+            >
+          </div>
+          <figure class="fill-chart">
+            <figcaption>
+              <strong>Заповнення Volvo FH</strong><span>22 т вантажності · 90 м³ кузова</span>
+            </figcaption>
+            <div class="fill-item">
+              <div><span>Посилка</span><strong>0,1%</strong></div>
+              <small>10 кг · 0,1 м³</small>
+              <div class="track"><i style="--fill: 0.11%"></i></div>
+            </div>
+            <div class="fill-item">
+              <div><span>Партія для фургона</span><strong>5,6%</strong></div>
+              <small>550 кг · 5 м³</small>
+              <div class="track"><i style="--fill: 5.56%"></i></div>
+            </div>
+            <div class="fill-item accepted">
+              <div>
+                <span>Магістральний вантаж FTL-001</span><strong id="chart-fill">91,1%</strong>
+              </div>
+              <small id="chart-load">18,1 т · 82 м³</small>
+              <div class="track"><i id="chart-bar" style="--fill: 91.11%"></i></div>
+            </div>
+            <div class="chart-key"><i aria-hidden="true"></i>Поріг для тягача · 60%</div>
+          </figure>
+        </div>
+        <div class="fleet-panel">
+          <h3>Оберіть клас для розрахунку</h3>
+          <div id="fleet-types" class="fleet-types"></div>
+        </div>
+      </section>
+      <section class="method section" id="method" aria-labelledby="method-title">
+        <div class="wrap spread">
+          <div class="section-intro">
+            <p class="eyebrow"><span class="rule"></span>Алгоритм диспетчера</p>
+            <h2 id="method-title">Від заявки<br />до маршруту</h2>
+            <p>
+              Порожній під’їзд, очікування на кордоні й дорога назад входять у розрахунок ще до
+              відправлення машини.
+            </p>
+          </div>
+          <ol class="steps">
+            <li>
+              <div>
+                <h3>Відібрати сумісні заявки</h3>
+                <p>
+                  Перевіряємо масу, об’єм, частку заповнення, тип вантажу й оснащення. Для пасажирів
+                  рахуємо місця, для сервісного виїзду перевіряємо кваліфікацію.
+                </p>
+              </div>
+            </li>
+            <li>
+              <div>
+                <h3>Прокласти дорогу й перевірити час</h3>
+                <p>
+                  Алгоритм Дейкстри шукає шлях у дорожньому графі з урахуванням витрат. Потім
+                  симуляція додає завантаження, перерви, трафік і кордон та перевіряє строки
+                  доставки.
+                </p>
+              </div>
+            </li>
+            <li>
+              <div>
+                <h3>Порівняти ланцюжки замовлень</h3>
+                <p>
+                  Планувальник перевіряє рейси з двох і трьох послідовних доставок. До 16 сумісних
+                  заявок перебирає варіанти повністю. Для більшої біржі продовжує до 32
+                  перспективних ланцюжків, а понад 32 заявки перевіряє до восьми допустимих
+                  продовжень кожного.
+                </p>
+              </div>
+            </li>
+            <li>
+              <div>
+                <h3>Обрати за прибутком</h3>
+                <p>
+                  Першим показуємо рейс із найбільшим розрахованим прибутком. За однакового
+                  результату перевагу має менший порожній пробіг, далі — коротший час рейсу.
+                </p>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </section>
+      <section class="section wrap" id="economics" aria-labelledby="economics-title">
+        <p class="eyebrow"><span class="rule"></span>Інтерактивний розрахунок</p>
+        <h2 id="economics-title">Що змінює прибуток рейсу?</h2>
+        <p class="section-lead">
+          Оберіть один із 16 автомобілів із власною вантажністю, витратою пального та базою. Змініть
+          ціну дизеля, трафік або умови повернення й порівняйте обидва варіанти за однакових
+          тарифів.
+        </p>
+        <div class="calculator">
+          <form id="controls" class="controls">
+            <label for="tractor">Автомобіль і напрямок</label>
+            <select id="tractor">
+              <option value="SEMI">Volvo FH · Київ — Львів</option>
+              <option value="SCANIA">Scania R450 · Дніпро — Одеса</option>
+            </select>
+            <div class="range-label">
+              <label for="price">Дизель, €/л</label
+              ><output id="fuel-price" for="price">1,60</output>
+            </div>
+            <input id="price" type="range" min="0.8" max="3.2" step="0.05" value="1.60" />
+            <div class="range-limits"><span>0,80</span><span>3,20</span></div>
+            <label for="traffic">Трафік на маршруті</label>
+            <select id="traffic">
+              <option value="clear">Вільний рух</option>
+              <option value="typical" selected>Типовий рух</option>
+              <option value="busy">Інтенсивний рух</option>
+            </select>
+            <fieldset>
+              <legend>Повернення на базу</legend>
+              <label><input type="radio" name="return" value="empty" /> Порожнім</label
+              ><label><input type="radio" name="return" value="paired" checked /> З оплатою</label>
+            </fieldset>
+          </form>
+          <article class="result" id="result" aria-busy="true">
+            <p class="eyebrow">Прибуток за весь рейс</p>
+            <p class="profit" id="profit">…</p>
+            <p id="route-name"></p>
+            <dl class="result-metrics">
+              <div>
+                <dt>Дохід</dt>
+                <dd id="revenue">…</dd>
+              </div>
+              <div>
+                <dt>Витрати</dt>
+                <dd id="expenses">…</dd>
+              </div>
+              <div>
+                <dt>Порожній пробіг</dt>
+                <dd id="empty-km">…</dd>
+              </div>
+              <div>
+                <dt>Час рейсу</dt>
+                <dd id="hours">…</dd>
+              </div>
+            </dl>
+            <p id="gain" class="gain"></p>
+          </article>
+        </div>
+        <noscript>Для інтерактивного розрахунку увімкніть JavaScript у браузері.</noscript>
+        <p id="calc-status" role="status" aria-live="polite"></p>
+        <button id="retry" class="text-link" type="button" hidden>Повторити розрахунок</button>
+        <div class="breakdown">
+          <div>
+            <h3>Як формується ціна заявки</h3>
+            <p id="fare-basis">
+              Тариф у євро залежить від дорожньої відстані <b>d</b> (км), маси <b>m</b> (кг), об’єму
+              <b>V</b> (м³) і коефіцієнта вантажу <b>k</b>.
+            </p>
+            <p class="formula" id="fare-formula">40 + k × d × (0,68 + 0,00008 × m + 0,006 × V)</p>
+            <p id="fare-terms">
+              У моделі k = 1 для звичайного вантажу, 1,20 для електроніки та 1,35 для скла. Для
+              першого плеча обраного рейсу маємо
+            </p>
+            <p id="fare-example" class="substitution"></p>
+          </div>
+          <div>
+            <h3>Куди йдуть гроші</h3>
+            <p>
+              Прибуток дорівнює сумі тарифів за доставки мінус витрати всього рейсу. Пальне рахуємо
+              за літрами на кожній ділянці, знос — за кілометрами, час водія — по 12 €/год, обробку
+              — по 20 € за замовлення.
+            </p>
+            <dl id="costs" class="costs"></dl>
+            <p id="fuel-math"></p>
+          </div>
+        </div>
+        <p class="source-note">
+          Геометрія доріг і базовий час руху зі знімка від <span id="map-date">11.12.2026</span>. До
+          відстані заявки входить найкоротше дорожнє плече між завантаженням і доставкою. План рейсу
+          враховує також під’їзд і повернення та обирає дороги за оцінкою витрат. Тарифи, затримки,
+          вартість праці й зносу — припущення симуляції.
+          <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a> ·
+          <a href="https://project-osrm.org/">OSRM</a>
+        </p>
+      </section>
+      <section class="access section" id="access" aria-labelledby="access-title">
+        <div class="wrap">
+          <p class="eyebrow"><span class="rule"></span>Доступ для журі</p>
+          <h2 id="access-title">Відкрийте CargoFlow<br />на своєму телефоні</h2>
+          <p class="section-lead">
+            Скануйте QR-код або натисніть назву кабінету. Усі три ролі працюють без реєстрації в
+            одному демонстраційному середовищі.
+          </p>
+          <div class="codes">
+            <a href="https://cargoflowmvpv2-production.up.railway.app/"
+              ><img
+                src="/presentation/assets/qr-operator.png"
+                width="180"
+                height="180"
+                alt="QR-код диспетчерської"
+              />
+              <h3>Диспетчер <span aria-hidden="true">↗</span></h3>
+              <p>Відкрийте біржу вантажів і план рейсу.</p></a
+            >
+            <a href="https://cargoflowmvpv2-production.up.railway.app/client/"
+              ><img
+                src="/presentation/assets/qr-client.png"
+                width="180"
+                height="180"
+                alt="QR-код кабінету клієнта"
+              />
+              <h3>Клієнт <span aria-hidden="true">↗</span></h3>
+              <p>Отримайте ціну й створіть замовлення.</p></a
+            >
+            <a href="https://cargoflowmvpv2-production.up.railway.app/driver/"
+              ><img
+                src="/presentation/assets/qr-driver.png"
+                width="180"
+                height="180"
+                alt="QR-код кабінету водія"
+              />
+              <h3>Водій <span aria-hidden="true">↗</span></h3>
+              <p>Знайдіть замовлення, сумісне з вашим авто.</p></a
+            >
+          </div>
+          <footer><span>CargoFlow</span><a href="#main">На початок ↑</a></footer>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

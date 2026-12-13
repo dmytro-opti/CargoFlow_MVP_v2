@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from accounts import AccessError, ROLES, SESSION_SECONDS
 import currencies
 from engine import network, optimize, parse
+from freight import presentation_case
 from geography import ATLAS, TRAFFIC_LEVELS
 from intake import extract
 import workspaces
@@ -114,10 +115,13 @@ class Handler(SimpleHTTPRequestHandler):
             return role_dir / "index.html"
         if endpoint in ("/technical", "/technical/"):
             return ROOT / "technical/index.html"
+        if endpoint in ("/presentation", "/presentation/"):
+            return ROOT / "presentation/index.html"
         for prefix, root in (
             ("/static/", ROOT / "static"),
             ("/app/", role_dir),
             ("/technical/", ROOT / "technical"),
+            ("/presentation/", ROOT / "presentation"),
         ):
             if endpoint.startswith(prefix):
                 candidate = (root / endpoint[len(prefix) :]).resolve()
@@ -195,6 +199,14 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"account": self.account(required=False)})
             if endpoint == "/api/health":
                 return self.send_json({"status": "ok", "role": self.workspace, "simulation": True})
+            if endpoint == "/api/presentation":
+                return self.send_json(
+                    presentation_case(
+                        query.get("vehicle", ["SEMI"])[0],
+                        float(query.get("price", [1.6])[0]),
+                        query.get("traffic", ["typical"])[0],
+                    )
+                )
             if endpoint == "/api/atlas":
                 return self.send_json(ATLAS)
             if endpoint == "/api/context":
@@ -260,7 +272,11 @@ class Handler(SimpleHTTPRequestHandler):
                 settings = scenario_from(
                     {
                         k: query.get(k, [d])[0]
-                        for k, d in (("price", 1.6), ("toll_factor", 1), ("border_factor", 1))
+                        for k, d in (
+                            ("price", 1.6),
+                            ("toll_factor", 1),
+                            ("border_factor", 1),
+                        )
                     }
                 )
                 traffic = query.get("traffic", [store.traffic])[0]

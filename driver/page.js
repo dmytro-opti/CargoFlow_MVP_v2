@@ -163,6 +163,10 @@ function renderBookings(force = false) {
   if (!force && signature === bookingSignature) return;
   bookingSignature = signature;
   const reasons = {
+    underfilled: tr(
+      'Маса й об’єм партії замалі для окремого рейсу цього автомобіля.',
+      'This shipment uses too little of this vehicle’s weight and volume capacity for a dedicated trip.',
+    ),
     equipment: tr(
       'Потрібне інше авто за типом, місткістю або оснащенням.',
       'This load needs a different vehicle type, capacity or equipment.',

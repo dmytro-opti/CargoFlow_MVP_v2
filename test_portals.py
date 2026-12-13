@@ -9,8 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from engine import evaluate, network
+from engine import evaluate, network, shortest_distance
 from fleet import fits
+from freight import presentation_case
 from geography import ATLAS, ROADS, location
 from intake import extract
 from store import Store
@@ -65,16 +66,97 @@ class PortalTests(unittest.TestCase):
         self.assertIn("SHUTTLE", q["vehicles"])
         glass = quote(self.store, dict(a="Yakushyntsi", b="Lityn", goods="glass", kg=280, m3=3))
         self.assertNotIn("SHUTTLE", glass["vehicles"])
-        self.assertIn("TRUCK", glass["vehicles"])
+        self.assertIn("VAN", glass["vehicles"])
+        self.assertNotIn("TRUCK", glass["vehicles"])
         self.assertNotIn("TRUCK", q["vehicles"])
         with self.assertRaises(ValueError):
             self.store.save_vehicle("SHUTTLE", {"seats": 9})
+
         with self.assertRaises(ValueError):
             self.store.save_vehicle("SHUTTLE", {"goods": ["glass"]})
         trip = self.store.start_trip("SHUTTLE", ["ST-104"])
         self.store.save_vehicle("SHUTTLE", {"seats": 2})
         self.assertEqual(self.store._trip(trip["id"])["vehicle"]["seats"], 8)
         self.assertNotIn("SHUTTLE", quote(self.store, TRANSFER)["vehicles"])
+
+    def test_longhaul_loads_cover_real_road_distances_and_refill_after_dispatch(self):
+        def available():
+            return [o for o in self.store.orders("available") if o.get("market") == "longhaul"]
+
+        pool = available()
+        self.assertEqual(len(pool), 150)
+        self.assertEqual(len({(o["a"], o["b"]) for o in pool}), 150)
+        tractors = [self.store.vehicle(i) for i in ("SEMI", "SCANIA")]
+        for o in pool:
+            self.assertTrue(18000 <= o["kg"] <= 20000)
+            self.assertTrue(400 <= o["loaded_km"] <= 1200)
+            self.assertEqual(o["loaded_km"], shortest_distance(o["a"], o["b"])[0])
+            self.assertTrue(all(fits(v, o) for v in tractors))
+        self.store.dispatch()
+        heavy_trips = [t for t in self.store.trip_plans() if t["vehicle_id"] in ("SEMI", "SCANIA")]
+        self.assertEqual(len(heavy_trips), 2)
+        claimed = [o["id"] for t in heavy_trips for o in t["orders"]]
+        self.assertEqual(len(claimed), len(set(claimed)))
+        self.assertTrue(all(o["market"] == "longhaul" for t in heavy_trips for o in t["orders"]))
+        self.assertEqual(len(available()), 150 - len(claimed))
+        self.store.generate()
+        self.assertEqual(len(available()), 150)
+        self.assertTrue(
+            all(o["status"] == "reserved" for o in self.store.orders() if o["id"] in claimed)
+        )
+        self.book_transfer()
+
+    def test_dedicated_cargo_uses_weight_or_volume_across_quote_plan_and_dispatch(self):
+        cargo = dict(a="Vinnytsia", b="Yakushyntsi", goods="general", currency="EUR")
+        for kg, volume in [(10, 0.1), (550, 5)]:
+            q = quote(self.store, cargo | dict(kg=kg, m3=volume))
+            self.assertTrue(q["vehicles"])
+            self.assertNotIn("SEMI", q["vehicles"])
+            self.assertNotIn("SCANIA", q["vehicles"])
+            order = dict(q["order"], id=f"SMALL-{kg}")
+            self.store.add(order)
+            self.assertIsNone(evaluate(self.store.vehicle("SEMI"), [order]))
+            with self.assertRaisesRegex(ValueError, "not feasible"):
+                self.store.start_trip("SEMI", [order["id"]])
+            board = driver_state(self.store, "maksym", booking_search=order["id"])["bookings"]
+            self.assertEqual(board["items"][0]["reason"], "underfilled")
+        for kg, volume in [(550, 74), (19000, 70)]:
+            self.assertIn("SEMI", quote(self.store, cargo | dict(kg=kg, m3=volume))["vehicles"])
+
+    def test_presentation_compares_the_same_freight_with_actual_engine_costs(self):
+        fleet = presentation_case("SEMI", 1.6, "typical")["fleet"]
+        self.assertEqual({v["id"] for v in fleet}, {v["id"] for v in self.store.vehicles()})
+        self.assertEqual(
+            {v["group"] for v in fleet},
+            {"courier", "van", "rigid", "semi", "passenger"},
+        )
+        for v in fleet:
+            case = presentation_case(v["id"], 1.6, "typical")
+            self.assertEqual(len(case["loads"]), 2)
+            self.assertGreater(case["paired"]["revenue"], case["empty"]["revenue"])
+        self.assertEqual(presentation_case("CAR", 1.6, "typical")["loads"][0]["kg"], 10)
+        self.assertEqual(
+            presentation_case("SHUTTLE", 1.6, "typical")["loads"][0]["kind"],
+            "passenger",
+        )
+        for vehicle in ("SEMI", "SCANIA"):
+            typical = presentation_case(vehicle, 1.6, "typical")
+            empty, paired = typical["empty"], typical["paired"]
+            self.assertGreater(empty["empty_km"], 400)
+            self.assertEqual(paired["empty_km"], 0)
+            self.assertGreater(paired["profit"], empty["profit"])
+            self.assertAlmostEqual(
+                paired["revenue"] - sum(paired["costs"].values()),
+                paired["profit"],
+                delta=0.03,
+            )
+            higher = presentation_case(vehicle, 2.0, "typical")["paired"]
+            self.assertEqual(paired["revenue"], higher["revenue"])
+            self.assertLess(higher["profit"], paired["profit"])
+            self.assertGreater(
+                presentation_case(vehicle, 1.6, "busy")["paired"]["hours"],
+                paired["hours"],
+            )
 
     def test_operator_and_client_board_filters_before_pagination(self):
         store = self.store

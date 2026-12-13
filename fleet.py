@@ -29,7 +29,12 @@ FLEET = {
         "max_seats": 0,
         "seats": 0,
     },
-    "SEMI": {"driver": "maksym", "goods": ["general", "electronics"], "max_seats": 0, "seats": 0},
+    "SEMI": {
+        "driver": "maksym",
+        "goods": ["general", "electronics"],
+        "max_seats": 0,
+        "seats": 0,
+    },
     "CAR": {
         "driver": "iryna",
         "goods": ["general", "electronics", "passengers"],
@@ -64,7 +69,25 @@ FITTINGS = {
 }
 
 
-def fits(vehicle, order):
+def minimum_cargo_fill(payload):
+    """Dispatch policy for a dedicated cargo leg, measured by weight or body space."""
+    if payload >= 12000:
+        return 0.60
+    if payload >= 3500:
+        return 0.10
+    return 0.08 if payload >= 1000 else 0
+
+
+def underfilled(vehicle, order):
+    return (
+        order.get("kind", "cargo") == "cargo"
+        and vehicle["kg"] > 0
+        and vehicle["m3"] > 0
+        and load_fraction(vehicle, order) < minimum_cargo_fill(vehicle["kg"])
+    )
+
+
+def can_carry(vehicle, order):
     if order.get("offered_vehicle") and order["offered_vehicle"] != vehicle["id"]:
         return False
     if order.get("lift_load_kg", 0) > vehicle.get("tail_lift_kg", 0) or (
@@ -84,8 +107,12 @@ def fits(vehicle, order):
     )
 
 
+def fits(vehicle, order):
+    return can_carry(vehicle, order) and not underfilled(vehicle, order)
+
+
 def load_fraction(vehicle, order):
-    if not order:
+    if not order or order.get("kind") == "service":
         return 0
     if order.get("kind") == "passenger":
         return order["passengers"] / vehicle["seats"]

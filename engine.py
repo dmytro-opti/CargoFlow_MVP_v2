@@ -96,6 +96,7 @@ RAW = [
     "A8 | Berlin -> Warsaw | 2700 EUR | 17000 kg | 70 m3 | 0-90 h | due 120 h",
     "A9 | Warsaw -> Prague | 3100 EUR | 20000 kg | 80 m3 | 0-120 h | due 155 h",
     "A10 | Odesa -> Kyiv | 800 EUR | 600 kg | 6 m3 | 0-30 h | due 40 h",
+    "A11 | Warsaw -> Kyiv | 2700 EUR | 19000 kg | 78 m3 | 0-145 h | due 195 h",
     "S1 | Kyiv -> Lviv | 950 EUR | 0 kg | 0 m3 | 0-30 h | due 40 h | service electric 2 h",
     "S2 | Lviv -> Odesa | 1400 EUR | 0 kg | 0 m3 | 0-70 h | due 100 h | service electric 3 h",
     "S3 | Odesa -> Kyiv | 1050 EUR | 0 kg | 0 m3 | 0-120 h | due 150 h | service electric 1 h",
@@ -190,6 +191,23 @@ def parse(text, rates=None):
             service_hours=float(service[2]) if service else 0,
         )
     )
+
+
+@lru_cache(maxsize=1024)
+def shortest_distance(origin, destination):
+    queue = [(0, origin, ())]
+    visited = set()
+    while queue:
+        km, city, segments = heapq.heappop(queue)
+        if city == destination:
+            return km, segments
+        if city in visited:
+            continue
+        visited.add(city)
+        for dest, d, *_ in G[city]:
+            if dest not in visited:
+                heapq.heappush(queue, (km + d, dest, segments + ((city, dest),)))
+    raise ValueError("No road connects these stops")
 
 
 @lru_cache(maxsize=4096)
@@ -436,8 +454,8 @@ def optimize(
     traffic="typical",
 ):
     orders = [parse(s) if isinstance(s, str) else validate_order(s) for s in raw if s]
-    if len(orders) > 100 or len({o["id"] for o in orders}) != len(orders):
-        raise ValueError("Maximum 100 unique orders per scenario")
+    if len(orders) > 250 or len({o["id"] for o in orders}) != len(orders):
+        raise ValueError("Maximum 250 unique orders per scenario")
     if not math.isfinite(price) or price <= 0 or price > 100:
         raise ValueError("Fuel price must be greater than 0 and at most 100 EUR/l")
     if not all(
@@ -453,17 +471,39 @@ def optimize(
         feasible = 0
         best_by_length = {}
         exact = len(candidates) <= 16
+        nearby = {}
         frontier = [()]
         for depth in (1, 2, 3):
             partials = []
             for seq in frontier:
                 used = {o["id"] for o in seq}
-                for order in candidates:
+                options = candidates
+                bounded = bool(seq) and len(candidates) > 32
+                if bounded:
+                    drop = seq[-1]["b"]
+                    if drop not in nearby:
+                        nearby[drop] = sorted(
+                            candidates,
+                            key=lambda o: (
+                                shortest_distance(drop, o["a"])[0],
+                                -o["revenue"],
+                                o["id"],
+                            ),
+                        )
+                    options = nearby[drop]
+                extensions = 0
+                for order in options:
                     if order["id"] in used:
                         continue
                     next_seq = seq + (order,)
                     partial = evaluate(
-                        vehicle, next_seq, price, False, toll_factor, border_factor, traffic
+                        vehicle,
+                        next_seq,
+                        price,
+                        False,
+                        toll_factor,
+                        border_factor,
+                        traffic,
                     )
                     if partial is None:
                         continue
@@ -498,6 +538,9 @@ def optimize(
                                 routes.append(route)
                                 routes.sort(key=route_rank)
                                 del routes[5:]
+                    extensions += 1
+                    if bounded and extensions == 8:
+                        break
             partials.sort(key=lambda p: -p[0])
             frontier = [p[1] for p in (partials if exact else partials[:32])]
         baseline = (

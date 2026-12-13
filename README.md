@@ -42,9 +42,15 @@ A driver can create a new profile directly. To link a seeded or operator-registe
 
 For an international booking, choose **Львів → Краків** in the client form, review the PLN quote and confirm. The operator’s **Order exchange** and the driver’s **Order board** highlight submissions with a blue **Client booking** or purple **Operator order** label. The exchange lists waiting and in-transit submissions first, newest first. Search for the same `CF-` reference or filter by **Client bookings** and **International**. Use **Assign vehicle** to dispatch it. The exchange initially shows all regions and statuses, independently of the Ukraine-first map. Use the **Europe** map view to follow the whole route.
 
-A fresh demo starts the Lviv truck on a paid round trip to Kraków. The first nonempty feed batch and every third batch after it contain one outbound order on a mapped road to Poland, Czechia, Hungary or Moldova. The other new jobs stay within Ukraine. Driver agents can accept profitable international trips. An existing database keeps its current bookings and trips and receives the new routes through the feed.
+A fresh demo starts the Lviv truck on a paid round trip to Kraków. The first ordinary feed batch and every third ordinary batch after it contain one outbound order on a mapped road to Poland, Czechia, Hungary or Moldova. The other new jobs stay within Ukraine. Driver agents can accept profitable international trips. An existing database keeps its current bookings and trips and receives the new routes through the feed.
 
 Manually started trips advance two simulated minutes per real second. Autonomous trips advance nine. Newly submitted client and operator jobs give people a 90-second head start before agents can claim them. Active trips retain their progress when upgrading from the previous clock. The operator receives telemetry each second through Server-Sent Events. Driver and client pages refresh automatically. New batches arrive every five seconds when the feed is enabled. Each batch contains two or three random orders while capacity permits. The partner source can direct some offers to available or returning vehicles with the right equipment. Cargo exchange, partner network and dispatch inbox feeds are independently switchable. Manual entry, client bookings and reviewed English/Ukrainian free text provide three additional intake paths.
+
+## Презентація для журі
+
+На сторінці `/presentation/` можна порівняти порожнє й оплачене повернення для кожного з 16 автомобілів. У парку є кур’єрські авто, фургони, середні вантажівки, пасажирські машини та два тягачі. Калькулятор використовує той самий рушій, що й диспетчерська. Три QR-коди відкривають кабінети диспетчера, клієнта й водія на Railway. [Відкрити презентацію](https://cargoflowmvpv2-production.up.railway.app/presentation/)
+
+На біржі фільтр **Магістральні · 18–20 т** показує окремий пул для Volvo FH і Scania R450. Стартові 150 партій охоплюють різні дорожні плечі завдовжки 400–1 200 км. Увімкнений потік біржі поповнює відкритий пул після резервування. Решта автопарку продовжує отримувати свої міські, регіональні й пасажирські замовлення. Для окремого вантажного рейсу розрахунок порівнює частки зайнятої маси й об’єму та застосовує більшу. Мінімум у моделі становить 60% для вантажності від 12 т, 10% від 3,5 т до 12 т і 8% від 1 т до 3,5 т.
 
 ## Register drivers, vehicles and loading equipment
 
@@ -146,7 +152,7 @@ To book, add the returned `order.amount` as `accepted_amount` and a unique `requ
 | --- | --- |
 | `operator/`, `driver/`, `client/`, `technical/` | Separate SPA entry points and role-specific interactions |
 | `app.py`, `portals.py`, `server.py`, `hosted.py` | Launch three local listeners with one worker, scoped HTTP APIs, SSE and public assets |
-| `engine.py`, `geography.py`, `fleet.py` | Road selection, constraints, timeline, costs, vehicles, equipment and traffic |
+| `engine.py`, `geography.py`, `fleet.py`, `freight.py` | Road selection, constraints, timeline, costs, vehicles, equipment and traffic |
 | `store.py`, `workspaces.py`, `registration.py`, `accounts.py` | Persistent exchange, bookings, atomic reservations, recommendations and per-delivery settlement |
 | `currencies.py`, `intake.py` | NBU conversions and English/Ukrainian order extraction |
 | `data/`, `static/` | Shared road atlas, local road map, photography, type, role components and Leaflet |

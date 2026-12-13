@@ -9,8 +9,26 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from currencies import snapshot, to_eur
-from engine import CITIES, G, SIMULATION_VEHICLES, evaluate, optimize, parse, validate_order
-from fleet import DRIVERS, FITTINGS, FLEET, apply_report, fits
+from engine import (
+    CITIES,
+    SIMULATION_VEHICLES,
+    evaluate,
+    optimize,
+    parse,
+    validate_order,
+)
+from fleet import DRIVERS, FITTINGS, FLEET, apply_report, fits, minimum_cargo_fill
+from freight import (
+    MARKET_SIZE,
+    ORDINARY_LIMIT,
+    cargo_fare,
+    distance_band,
+    lanes,
+    longhaul_order,
+    market_lanes,
+    opening_loads,
+    passenger_fare,
+)
 from accounts import Accounts
 import registration
 from geography import location
@@ -20,14 +38,6 @@ from geography import location
 SUBMITTED = """(json_extract(payload,'$.submitted_by')='operator' OR
                  json_extract(payload,'$.source') IN ('client','manual','text'))"""
 HUMAN_CLAIM_SECONDS = 90
-
-OUTBOUND_ROADS = [
-    (origin, destination, km)
-    for origin, edges in G.items()
-    if CITIES[origin]["country"] == "UA"
-    for destination, km, *_ in edges
-    if CITIES[destination]["country"] != "UA"
-]
 
 SOURCES = [
     dict(
@@ -81,8 +91,8 @@ SEED = [
     "UA5 | Ternopil -> Odesa | 42000 UAH | 6500 kg | 32 m3 | 0-90 h | due 130 h",
     "UA6 | Odesa -> Lviv | 48000 UAH | 5500 kg | 28 m3 | 0-140 h | due 185 h",
     "UA7 | Kyiv -> Dnipro | 48000 UAH | 18000 kg | 75 m3 | 0-45 h | due 80 h",
-    "UA8 | Dnipro -> Kharkiv | 24500 UAH | 17000 kg | 70 m3 | 0-100 h | due 140 h",
-    "UA9 | Kharkiv -> Kyiv | 52000 UAH | 16000 kg | 65 m3 | 0-140 h | due 190 h",
+    "UA8 | Dnipro -> Lviv | 118000 UAH | 19000 kg | 80 m3 | 0-100 h | due 140 h",
+    "UA9 | Lviv -> Kyiv | 67000 UAH | 19500 kg | 78 m3 | 0-140 h | due 190 h",
     "UA10 | Odesa -> Kyiv | 25000 UAH | 600 kg | 6 m3 | 0-50 h | due 90 h",
     "US1 | Kyiv -> Zhytomyr | 12500 UAH | 0 kg | 0 m3 | 0-40 h | due 60 h | service electric 2 h",
     "US2 | Zhytomyr -> Vinnytsia | 15000 UAH | 0 kg | 0 m3 | 0-90 h | due 120 h | service electric 3 h",
@@ -153,6 +163,9 @@ class Store:
                     [(cfg["driver"], vid) for vid, cfg in FLEET.items()],
                 )
         self.db.execute("CREATE INDEX IF NOT EXISTS payments_by_driver ON payments(driver_id)")
+        self.longhaul_enabled = bool(
+            self.db.execute("SELECT 1 FROM demo_versions WHERE version='longhaul-v1'").fetchone()
+        )
         if not self.db.execute("SELECT 1 FROM orders LIMIT 1").fetchone():
             for i, line in enumerate(SEED):
                 self._insert(parse(line), SOURCES[i % 3]["id"], line)
@@ -194,7 +207,8 @@ class Store:
                 json.loads(row[0])
                 for row in self.db.execute("SELECT payload FROM registered_vehicles ORDER BY rowid")
             ]
-            return [v | profiles.get(v["id"], {}) for v in builtins + added]
+            merged = [v | profiles.get(v["id"], {}) for v in builtins + added]
+            return [v | {"min_cargo_fill": minimum_cargo_fill(v["kg"])} for v in merged]
 
     def drivers(self):
         with self.lock:
@@ -352,19 +366,39 @@ class Store:
                 dict(json.loads(row["payload"]), id=row["id"], status=row["status"]) for row in rows
             ]
 
+    def ordinary_pool_full(self):
+        count = self.db.execute("""SELECT COUNT(*) FROM orders WHERE status='available'
+            AND json_extract(payload,'$.market') IS NOT 'longhaul'""").fetchone()[0]
+        return count >= ORDINARY_LIMIT
+
+    def prepare_longhaul(self):
+        with self.lock:
+            if self.longhaul_enabled:
+                return
+            with self.db:
+                # Supersede only the old, unused system fixtures. Active trips keep their snapshot.
+                self.db.execute("""UPDATE orders SET status='archived' WHERE status='available'
+                    AND id IN ('TR-SEMI-1','TR-SEMI-2','TR-SCANIA-1','TR-SCANIA-2')
+                    AND json_extract(payload,'$.source')='partners'
+                    AND json_extract(payload,'$.submitted_by') IS NULL""")
+                for order in opening_loads():
+                    # Preserve a pre-existing, manually assigned order reference on upgrade.
+                    if self.db.execute(
+                        "SELECT 1 FROM orders WHERE id=?", (order["id"],)
+                    ).fetchone():
+                        order = dict(order, id="FTL-" + uuid4().hex[:12].upper())
+                    self._insert(order, "exchange", generated=True)
+                self.db.execute("INSERT INTO demo_versions VALUES ('longhaul-v1')")
+            self.longhaul_enabled = True
+            self._notify(True)
+
     def add(self, order, source="manual", text=""):
         if source not in self.source_enabled:
             raise ValueError("Unknown order source")
         with self.lock:
-            if (
-                self.db.execute("SELECT COUNT(*) FROM orders WHERE status='available'").fetchone()[
-                    0
-                ]
-                >= 100
-            ):
-                raise ValueError(
-                    "The exchange has 100 available orders. Resolve some orders first."
-                )
+            if self.ordinary_pool_full():
+                raise ValueError("The exchange has reached its limit for ordinary orders.")
+            order = {k: v for k, v in order.items() if k not in ("market", "loaded_km")}
             try:
                 result = self._insert(dict(order, submitted_by="operator"), source, text)
                 self.db.commit()
@@ -410,114 +444,144 @@ class Store:
             simulation=True,
         )
 
-    def _partner_offers(self, available, limit, outbound):
-        """Use part of the ordinary five-second batch to supply returning demo drivers."""
+    def _feed_order(self, vehicle, lane, source, dedicated=False):
+        a, b, km = lane
+        goods = random.choice(
+            [
+                g
+                for g in vehicle["goods"]
+                if (vehicle["seats"] if g == "passengers" else vehicle["kg"] and vehicle["m3"])
+            ]
+        )
+        passengers = random.randint(1, vehicle["seats"]) if goods == "passengers" else 0
+        kg = volume = 0
+        if passengers:
+            fare = passenger_fare(km, passengers)
+        elif (
+            vehicle["kg"] < 1000
+            and random.random() < 0.45
+            and vehicle["kg"] >= 10
+            and vehicle["m3"] >= 0.12
+        ):
+            kg, volume = random.randint(1, 10), round(random.uniform(0.01, 0.12), 2)
+            fare = cargo_fare(km, kg, volume, goods)
+        else:
+            heavy = vehicle["kg"] >= 12000
+            fill = random.uniform(0.82, 0.98) if heavy else random.uniform(0.30, 0.88)
+            kg = min(vehicle["kg"], max(0.01, round(vehicle["kg"] * fill, 2)))
+            volume = min(
+                vehicle["m3"],
+                max(0.01, round(vehicle["m3"] * fill * random.uniform(0.8, 1.0), 2)),
+            )
+            fare = cargo_fare(km, kg, volume, goods)
+        if dedicated:
+            round_trip = 2 * km * (vehicle["wear"] + vehicle["loaded"] * 1.6 / 100 + 12 / 65) + 65
+            fare = max(fare, round_trip * 1.35)
+        currency = (
+            "UAH" if dedicated else random.choices(["UAH", "EUR", "PLN", "MDL"], [75, 12, 8, 5])[0]
+        )
+        amount = round(fare * random.uniform(0.95, 1.10) * snapshot()["rates"][currency], 2)
+        order = dict(
+            id="LIVE-" + uuid4().hex[:16].upper(),
+            a=a,
+            b=b,
+            kg=kg,
+            m3=volume,
+            loaded_km=km,
+            kind="passenger" if passengers else "cargo",
+            goods=goods,
+            passengers=passengers,
+            early=0,
+            late=96,
+            due=192,
+            currency=currency,
+            amount=amount,
+            revenue=to_eur(amount, currency),
+        )
+        if dedicated:
+            order["offered_vehicle"] = vehicle["id"]
+        return self._insert(order, source, generated=True)
+
+    def _partner_offers(self, available, fleet, limit, outbound):
+        """Reserve part of the ordinary feed for returning agents at their home depots."""
         if limit <= 0 or not self.agents_enabled or not self.source_enabled["partners"]:
             return []
         finishing = {
             t["vehicle_id"]: t["started"] + t["route"]["hours"] / t["speed"]
             for t in self.trip_plans()
         }
-        fleet = [
-            v
-            for v in self.vehicles()
-            if v["automatic"]
-            and v.get("driver")
-            and any(g != "passengers" or v["seats"] > 0 for g in v["goods"])
-            and not any(o.get("offered_vehicle") == v["id"] and fits(v, o) for o in available)
-        ]
+        pending = {o.get("offered_vehicle") for o in available}
+        fleet = [v for v in fleet if v["automatic"] and v.get("driver") and v["id"] not in pending]
         random.shuffle(fleet)
         fleet.sort(key=lambda v: finishing.get(v["id"], 0))
         result = []
-        for vehicle in fleet[:limit]:
-            base = vehicle["base"]
-            neighbours = [(dest, km) for dest, km, *_ in G[base] if CITIES[dest]["country"] == "UA"]
-            if outbound:
-                border = [(dest, km) for origin, dest, km in OUTBOUND_ROADS if origin == base]
-                if border:
-                    neighbours = border
-                    outbound = False
-            if not neighbours:
-                continue
-            dest, km = random.choice(neighbours)
-            goods = random.choice(
-                [g for g in vehicle["goods"] if g != "passengers" or vehicle["seats"] > 0]
-            )
-            passengers = goods == "passengers"
-            gross = 2 * km * (vehicle["wear"] + vehicle["loaded"] * 1.6 / 100 + 12 / 65) + 65
-            amount = round(gross * random.uniform(1.35, 1.80) * snapshot()["rates"]["UAH"], -1)
-            order = dict(
-                id="LIVE-" + uuid4().hex[:16].upper(),
-                a=base,
-                b=dest,
-                kind="passenger" if passengers else "cargo",
-                goods=goods,
-                passengers=random.randint(1, vehicle["seats"]) if passengers else 0,
-                kg=0 if passengers else round(vehicle["kg"] * random.uniform(0.2, 0.8), 1),
-                m3=0 if passengers else round(vehicle["m3"] * random.uniform(0.2, 0.8), 2),
-                amount=amount,
-                revenue=to_eur(amount, "UAH"),
-                currency="UAH",
-                early=0,
-                late=96,
-                due=180,
-                offered_vehicle=vehicle["id"],
-            )
-            result.append(self._insert(order, "partners", generated=True))
+        for v in fleet:
+            band = distance_band(v["kg"])
+            choices = lanes(band, v["base"], international=True) if outbound else ()
+            if choices:
+                outbound = False
+            else:
+                choices = lanes(band, v["base"])
+            if choices:
+                result.append(
+                    self._feed_order(v, random.choice(choices), "partners", dedicated=True)
+                )
+            if len(result) == limit:
+                break
         return result
 
     def generate(self):
-        with self.lock:
+        with self.lock, self.db:
             enabled = [s for s in ("exchange", "partners", "dispatch") if self.source_enabled[s]]
             if not enabled:
                 return []
             available = self.orders("available")
-            generated = [o for o in reversed(available) if o.get("generated")]
-            for order in generated[: max(0, len(available) - 48)]:
-                self.db.execute("UPDATE orders SET status='archived' WHERE id=?", (order["id"],))
-            removed = min(len(generated), max(0, len(available) - 48))
-            count = min(random.randint(2, 3), 100 - len(available) + removed)
-            domestic = [city for city, info in CITIES.items() if info["country"] == "UA"]
-            # One outbound opportunity in every third nonempty batch; the rest stay domestic.
-            outbound = self.feed_batches % 3 == 0
-            output = self._partner_offers(available, max(0, count - 1), outbound)
-            outbound = outbound and all(CITIES[o["b"]]["country"] == "UA" for o in output)
-            for _ in range(max(0, count - len(output))):
-                if outbound:
-                    a, b, _ = random.choice(OUTBOUND_ROADS)
-                    outbound = False
-                else:
-                    a, b = random.sample(domestic, 2)
-                kg, m3 = random.choice([(550, 5), (800, 8), (1100, 10), (5000, 24), (16000, 70)])
-                currency = random.choices(["UAH", "EUR", "PLN", "MDL"], [75, 12, 8, 5])[0]
-                eur = random.randint(350, 1500) if kg < 1200 else random.randint(800, 2400)
-                amount = round(eur * snapshot()["rates"][currency], -1)
-                order = dict(
-                    id="LIVE-" + uuid4().hex[:16].upper(),
-                    a=a,
-                    b=b,
-                    kg=kg,
-                    m3=m3,
-                    revenue=to_eur(amount, currency),
-                    currency=currency,
-                    amount=amount,
-                    early=0,
-                    late=random.choice([48, 72, 96]),
-                    due=180,
-                    kind="cargo",
-                    skill=None,
-                    service_hours=0,
+            ordinary = [o for o in available if o.get("market") != "longhaul"]
+            restocked = 0
+            if self.longhaul_enabled and self.source_enabled["exchange"]:
+                restocked = max(0, MARKET_SIZE - (len(available) - len(ordinary)))
+                for _ in range(restocked):
+                    order = longhaul_order(
+                        "FTL-" + uuid4().hex[:12].upper(),
+                        random.choice(market_lanes()),
+                        random,
+                    )
+                    self._insert(order, "exchange", generated=True)
+            generated = [o for o in reversed(ordinary) if o.get("generated")]
+            expired = generated[: max(0, len(ordinary) - 48)]
+            self.db.executemany(
+                "UPDATE orders SET status='archived' WHERE id=?",
+                [(o["id"],) for o in expired],
+            )
+            count = min(random.randint(2, 3), ORDINARY_LIMIT - len(ordinary) + len(expired))
+            heavy_market_open = self.longhaul_enabled and self.source_enabled["exchange"]
+            fleet = [
+                v
+                for v in self.vehicles()
+                if (not heavy_market_open or v["kg"] < 12000)
+                and any(
+                    (v["seats"] if g == "passengers" else v["kg"] and v["m3"]) for g in v["goods"]
                 )
-                kind = random.choices(
-                    ["general", "glass", "electronics", "passengers"], [56, 16, 19, 9]
-                )[0]
-                order["goods"] = kind
-                if kind == "passengers":
-                    order.update(kind="passenger", kg=0, m3=0, passengers=random.randint(1, 6))
-                output.append(self._insert(order, random.choice(enabled), generated=True))
-            self.db.commit()
+            ]
+            outbound = self.feed_batches % 3 == 0
+            output = self._partner_offers(ordinary, fleet, count - 1, outbound)
+            outbound = outbound and all(CITIES[o["b"]]["country"] == "UA" for o in output)
+            for _ in range(count - len(output)):
+                choices = [
+                    (v, routes)
+                    for v in fleet
+                    if (routes := lanes(distance_band(v["kg"]), international=outbound))
+                ]
+                if not choices:
+                    break
+                vehicle, routes = random.choice(choices)
+                output.append(
+                    self._feed_order(vehicle, random.choice(routes), random.choice(enabled))
+                )
+                outbound = False
             if output:
                 self.feed_batches += 1
+            if output or restocked or expired:
                 self._notify(True)
             return output
 
@@ -862,6 +926,10 @@ class Store:
                 ]
                 if dedicated:
                     orders = dedicated
+                elif vehicle["kg"] >= 12000 and any(o.get("market") == "longhaul" for o in orders):
+                    orders = [
+                        o for o in orders if o.get("market") == "longhaul" or submitted_order(o)
+                    ]
                 # A driver agent claims orders atomically; another vehicle cannot claim them again.
                 result = optimize(orders, vehicles=[vehicle], traffic=self.traffic)[vehicle["id"]]
                 route = result["routes"][0] if result["routes"] else None
