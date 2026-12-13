@@ -71,8 +71,6 @@ PORT=8105 CARGOFLOW_HOST=127.0.0.1 CARGOFLOW_DB=/tmp/cargoflow-hosted.sqlite3 py
 
 Open [the hosted-mode client](http://localhost:8105/client/), [operator](http://localhost:8105/operator/) or [driver](http://localhost:8105/driver/). Set `CARGOFLOW_STAFF_PASSWORD` in the environment to exercise the staff sign-in locally. Render supplies this secret through the Blueprint.
 
-For a presentation, set `CARGOFLOW_PRESENTATION=1` on the service and share `/operator/`. Visitors can follow the live fleet, filter highlighted orders and compare route costs. Staff can select **Staff sign-in** to manage dispatch with the existing password. Set `CARGOFLOW_PRESENTATION=0` and restart the service after the presentation to require that password on entry again.
-
 ## Безкоштовний хостинг · Free hosting
 
 Run one instance of `python3 hosted.py` for all three workspaces. Set a random `CARGOFLOW_STAFF_PASSWORD` in the host's secret settings or a private service environment file before sharing the HTTPS address. Judges can create a client or driver account directly on the corresponding workspace. Operators sign in to `/operator/` as `dispatch`. A healthy `/healthz` returns `{"status":"ok"}` once the database and simulation worker are ready.
@@ -84,6 +82,10 @@ Run one instance of `python3 hosted.py` for all three workspaces. Set a random `
 3. Point a DNS hostname at the VM. Allow inbound TCP ports 80 and 443 in the cloud network and host firewall. Configure Caddy for that hostname with `reverse_proxy 127.0.0.1:10000`, then open `/healthz` over HTTPS. The simulation runs between visits while the VM is up. [Caddy HTTPS setup](https://caddyserver.com/docs/automatic-https)
 
 ### Railway Free for a live judging session
+
+Set `CARGOFLOW_PRESENTATION=1` on the Railway service to start the interactive presentation. Open `/` or `/operator/` to dispatch orders. Use **Workspaces → Client** to book a delivery and **Workspaces → Driver** to accept it as Nataliia in the demo shuttle. All three workspaces open directly and share the simulated fleet. Client bookings follow the current browser.
+
+The presentation uses a separate SQLite file beside `CARGOFLOW_DB`, with `.presentation.sqlite3` appended to its name. For a local rehearsal, run `python3 hosted.py --presentation`. To end the presentation on Railway, set `CARGOFLOW_PRESENTATION=0` and deploy. The service then opens the regular database and uses the configured staff password and client and driver accounts.
 
 1. Connect the project repository to one service using the default Railpack builder. In **Settings → Deploy**, set **Custom Start Command** to `python3 hosted.py` and **Healthcheck Path** to `/healthz`. [Railpack Python detection](https://railpack.com/languages/python) · [Railway start command](https://docs.railway.com/deployments/start-command)
 2. Mount the service's **0.5 GB volume** at `/data`. Under **Variables**, set `CARGOFLOW_DB=/data/cargoflow.sqlite3`, a private `CARGOFLOW_STAFF_PASSWORD`, and **`PORT=8000`**. The hosted command binds to `0.0.0.0` by default. [Railway volumes](https://docs.railway.com/volumes) · [Healthcheck port](https://docs.railway.com/deployments/healthchecks)

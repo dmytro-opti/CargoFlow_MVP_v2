@@ -273,7 +273,7 @@ export async function boot(role, nav = []) {
     )
       .map((c) => option(c, c, c === currency))
       .join('')}</select></div>`;
-  if ($('guide-open')) $('guide-open').onclick = () => showGuide(role, tr, dialog);
+  if ($('guide-open')) $('guide-open').onclick = () => showGuide(role, tr, dialog, ctx.presentation);
   $('lang').onchange = (e) => {
     const url = new URL(location);
     url.searchParams.set('lang', e.target.value);
@@ -286,7 +286,7 @@ export async function boot(role, nav = []) {
   };
   $('footer').innerHTML =
     `<span>CargoFlow · ${tr('Демонстраційний сервіс', 'Demo service')}</span>${role !== 'technical' ? `<button class="text-btn" id="guide-footer">${tr('Як користуватися', 'How to use this workspace')}</button>` : ''}<a href="${workspacePath('/technical')}${suffix}">${tr('Дані, тарифи та формули', 'Data, fares and formulas')} ↗</a>`;
-  if ($('guide-footer')) $('guide-footer').onclick = () => showGuide(role, tr, dialog);
+  if ($('guide-footer')) $('guide-footer').onclick = () => showGuide(role, tr, dialog, ctx.presentation);
   $('dialog').addEventListener('click', (e) => {
     if (e.target === $('dialog')) {
       const r = e.target.getBoundingClientRect();

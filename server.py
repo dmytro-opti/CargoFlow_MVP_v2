@@ -204,9 +204,7 @@ class Handler(SimpleHTTPRequestHandler):
                         ports=self.server.ports,
                         drivers=store.drivers() if self.workspace == "operator" else {},
                         hosted=self.server.role == "hosted",
-                        presentation=getattr(self, "presentation", False),
-                        staff_login=self.workspace == "operator"
-                        and bool(getattr(self.server, "staff_token", None)),
+                        presentation=getattr(self.server, "presentation", False),
                         examples=workspaces.EXAMPLES,
                         fx=currencies.snapshot(),
                     )
@@ -364,6 +362,10 @@ class Handler(SimpleHTTPRequestHandler):
             if role != "operator":
                 return self.send_json({"error": "Endpoint unavailable in this workspace"}, 404)
             if endpoint == "/api/fleet/invite":
+                if getattr(self.server, "presentation", False):
+                    return self.send_json(
+                        {"error": "The presentation driver is already available"}, 404
+                    )
                 return self.send_json(store.accounts.issue_invite(data.get("driver")), 201)
             if endpoint == "/api/fleet/assignment":
                 return self.send_json(

@@ -1,7 +1,8 @@
-import { $, api, esc, icon, roleNames, tr } from './portal-ui.js';
+import { $, api, ctx, esc, icon, roleNames, tr } from './portal-ui.js';
 
 export async function requireAccount(role) {
   const { account } = await api('/api/auth/session');
+  if (ctx.presentation) return account;
   if (account) {
     document.body.dataset.signedIn = role;
     const menu = document.querySelector('.role-menu > div');

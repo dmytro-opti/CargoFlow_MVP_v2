@@ -1,4 +1,4 @@
-export function showGuide(role, tr, dialog) {
+export function showGuide(role, tr, dialog, presentation) {
   const content = {
     operator: [
       [
@@ -78,12 +78,26 @@ export function showGuide(role, tr, dialog) {
       [
         tr('Підтвердьте й відстежуйте', 'Confirm and track'),
         tr(
-          'Розрахуйте вартість та підтвердьте замовлення. У розділі «Мої замовлення» у вашому акаунті з’являться номер, призначений водій, час до доставки й демонстраційний платіж.',
-          'Get a quote, then confirm. My bookings in your account shows the reference, assigned driver, time to delivery and simulated payment.',
+          'Розрахуйте вартість та підтвердьте замовлення. У розділі «Мої замовлення» з’являться номер, призначений водій, час до доставки й демонстраційний платіж.',
+          'Get a quote, then confirm. My bookings shows the reference, assigned driver, time to delivery and simulated payment.',
         ),
       ],
     ],
   };
+  if (presentation) {
+    content.operator[0] = [
+      tr('Додайте замовлення', 'Create an order'),
+      tr('Відкрийте форму замовлення або вставте повідомлення. Після підтвердження заявку побачить водій на біржі.', 'Fill in the order form or paste a message. The confirmed order appears on the driver’s board.'),
+    ];
+    content.driver[0] = [
+      tr('Огляньте авто', 'Check your vehicle'),
+      tr('Ви у зміні Наталії Бондар. Виберіть сумісне замовлення на біржі та прийміть його в рейс.', 'You are viewing Nataliia Bondar’s demo shift. Choose a compatible order on the board and accept it.'),
+    ];
+    content.client[0] = [
+      tr('Виберіть доставку', 'Choose a delivery'),
+      tr('Виберіть приклад або вкажіть пункти відправлення й доставки. Підтверджені замовлення зберігаються для цього браузера.', 'Choose an example or select a pickup and destination. You can track confirmed bookings from this browser.'),
+    ];
+  }
   dialog(
     tr('Як користуватися', 'How to use this workspace'),
     '<ol class="guide-steps">' +

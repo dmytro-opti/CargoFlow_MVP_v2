@@ -4,19 +4,73 @@ const { registerAccount, inviteDriver, signOut } = require('./test_account_ui.cj
 const { randomBytes } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { mkdtempSync, rmSync } = require('node:fs');
+const { existsSync, mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
 const { chromium, webkit, devices } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const engine = process.env.CARGOFLOW_BROWSER === 'webkit' ? 'webkit' : 'chromium';
-const presentation = process.env.CARGOFLOW_PRESENTATION === '1';
+const presentation = process.argv.includes('--presentation');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let processUnderTest, browser, temp;
+async function checkPresentation(base, phone) {
+  const guest = await browser.newContext(phone);
+  await guest.route('https://tile.openstreetmap.org/**', (route) => route.abort());
+  const [op, client, driver] = await Promise.all(
+    ['/', '/client/', '/driver/'].map(async (url) => {
+      const page = await guest.newPage();
+      const response = await page.goto(base + url + '?lang=en', { waitUntil: 'domcontentloaded' });
+      assert.equal(response.status(), 200);
+      await page.locator('#app:not([aria-busy]) h1').waitFor();
+      return page;
+    }),
+  );
+  assert.equal(new URL(op.url()).pathname, '/operator/');
+  const settings = await op.request.post(base + '/operator/api/settings', {
+    data: { feed: false, agents: false },
+  });
+  assert.ok(settings.ok());
+  await op.locator('#hero-add').tap();
+  await op.locator('[data-mode=form]').tap();
+  await op.locator('#order-form [name=id]').fill('PRESENTATION-ORDER');
+  await op.locator('#order-form [name=amount]').fill('50000');
+  const saved = op.waitForResponse(
+    (r) => r.url() === base + '/operator/api/orders' && r.request().method() === 'POST',
+  );
+  await op.locator('#order-form button[type=submit]').tap();
+  const response = await saved;
+  assert.equal(response.status(), 201, await response.text());
+  await op.locator('#dialog').waitFor({ state: 'hidden' });
+  await driver.locator('#booking-search').fill('PRESENTATION-ORDER');
+  await driver.locator('[data-client-id="PRESENTATION-ORDER"]').getByText('Operator order').waitFor();
+  await client.locator('[data-example=station]').tap();
+  await client.locator('#preview').tap();
+  await client.locator('#book').tap();
+  const booking = client.locator('[data-booking]').first();
+  await booking.waitFor();
+  const id = await booking.getAttribute('data-booking');
+  await driver.locator('#booking-search').fill(id);
+  const card = driver.locator(`[data-client-id="${id}"]`);
+  await card.getByText('Client booking').waitFor();
+  await card.locator('[data-claim]').tap();
+  await op.locator('#order-rows tr').filter({ hasText: id }).getByText('In transit').waitFor();
+  await client.reload({ waitUntil: 'domcontentloaded' });
+  await client.locator(`[data-booking="${id}"]`).waitFor();
+  const other = await browser.newContext();
+  const tracking = await (await other.request.get(base + '/client/api/client')).json();
+  assert.deepEqual(tracking.bookings, []);
+  await other.close();
+  assert.ok(existsSync(path.join(temp, 'db.sqlite3.presentation.sqlite3')));
+  assert.ok(!existsSync(path.join(temp, 'db.sqlite3')));
+  await guest.close();
+  console.log(
+    'Verified passwordless operator order creation, client booking, driver acceptance, live tracking and separate presentation storage.',
+  );
+}
 async function test() {
   temp = mkdtempSync(path.join(tmpdir(), 'cf-render-'));
   const secret = randomBytes(20).toString('hex');
-  processUnderTest = spawn('python3', ['-u', 'hosted.py'], {
+  processUnderTest = spawn('python3', ['-u', 'hosted.py', ...(presentation ? ['--presentation'] : [])], {
     cwd: __dirname,
     env: {
       ...process.env,
@@ -42,15 +96,16 @@ async function test() {
   assert.ok(port, 'Hosted service failed to start. ' + log);
   const base = 'http://127.0.0.1:' + port;
   assert.equal((await fetch(base + '/healthz')).status, 200);
-  assert.equal((await fetch(base + '/driver/api/driver')).status, 401);
-  assert.equal((await fetch(base + '/operator/api/vehicles')).status, presentation ? 200 : 401);
-  assert.equal((await fetch(base + '/')).url, base + '/client/');
   browser = await (engine === 'webkit' ? webkit : chromium).launch();
   const phone = {
     ...devices['iPhone 13'],
     viewport: { width: 360, height: 800 },
     deviceScaleFactor: 1,
   };
+  if (presentation) return checkPresentation(base, phone);
+  assert.equal((await fetch(base + '/driver/api/driver')).status, 401);
+  assert.equal((await fetch(base + '/operator/api/vehicles')).status, 401);
+  assert.equal((await fetch(base + '/')).url, base + '/client/');
   const staff = await browser.newContext({
     ...phone,
     httpCredentials: { username: 'dispatch', password: secret, origin: base },
@@ -59,15 +114,6 @@ async function test() {
   const courier = await browser.newContext(phone);
   for (const ctx of [staff, customer, courier])
     await ctx.route('https://tile.openstreetmap.org/**', (r) => r.abort());
-  if (presentation) {
-    const guest = await customer.newPage();
-    await guest.goto(base + '/operator/?lang=en', { waitUntil: 'domcontentloaded' });
-    await guest.locator('#app:not([aria-busy]) #order-rows tr').first().waitFor();
-    await guest.getByRole('link', { name: 'Staff sign-in' }).waitFor();
-    assert.ok(await guest.locator('#feed').isDisabled());
-    assert.ok(await guest.locator('#invite-driver').isHidden());
-    await guest.close();
-  }
   const [driver, op, client] = await Promise.all([
     courier.newPage(),
     staff.newPage(),
@@ -79,8 +125,7 @@ async function test() {
   if (engine === 'chromium') await op.route('**/operator/api/events', (route) => route.abort());
   for (const [role, p] of Object.entries(pages)) {
     p.on('pageerror', (e) => errors.push(role + ' ' + e.message));
-    const staffLogin = presentation && role === 'operator' ? '&staff=1' : '';
-    await p.goto(base + '/' + role + '/?lang=en' + staffLogin, { waitUntil: 'domcontentloaded' });
+    await p.goto(base + '/' + role + '/?lang=en', { waitUntil: 'domcontentloaded' });
     await p.locator('#app:not([aria-busy]) h1').waitFor();
     if (role !== 'operator') {
       await p.setViewportSize({ width: 320, height: 680 });

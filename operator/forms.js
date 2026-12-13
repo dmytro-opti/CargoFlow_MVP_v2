@@ -347,7 +347,7 @@ export function fxDialog(onUpdate) {
       .map(([k, n]) => `<dt>1 EUR</dt><dd>${fmt(n, 5)} ${k}</dd>`)
       .join(
         '',
-      )}</dl><a class="text-link" href="https://bank.gov.ua/ua/markets/exchangerates" target="_blank" rel="noopener">${tr('Джерело · НБУ', 'Source · NBU')} ↗</a><p class="hint">${tr('Використовується останній доступний знімок. Прийняті замовлення зберігають суму в євро.', 'The latest available snapshot is used. Accepted orders retain their euro value.')}</p><button class="btn light" id="fetch-rates" data-staff-only>${tr('Оновити курс', 'Refresh rates')}</button>`,
+      )}</dl><a class="text-link" href="https://bank.gov.ua/ua/markets/exchangerates" target="_blank" rel="noopener">${tr('Джерело · НБУ', 'Source · NBU')} ↗</a><p class="hint">${tr('Використовується останній доступний знімок. Прийняті замовлення зберігають суму в євро.', 'The latest available snapshot is used. Accepted orders retain their euro value.')}</p><button class="btn light" id="fetch-rates">${tr('Оновити курс', 'Refresh rates')}</button>`,
   );
   $('fetch-rates').onclick = async () => {
     const b = $('fetch-rates');
